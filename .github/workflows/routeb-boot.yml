@@ -11,10 +11,13 @@ name: routeb-boot
 #   5) C2 实机：仍无 COM。上游原因：arm64 defconfig 无 CONFIG_SM_GCC_8250，
 #      dwc3-qcom 的 dwc3_qcom_clk_init 用 of_clk_get 逐个拿 6 个 gcc 时钟，第一个就 ENOENT
 #      → wrapper probe 失败 → 根本不会创建 dwc3 子设备。
-#   6) C3：已补 SM_GCC_8250（配置硬断言）。但同批发现：dwc3_get_dr_mode 在硬件 DRD 分支里
+#   6) C3：已补 SM_GCC_8250（配置硬断言）。同批发现：dwc3_get_dr_mode 在硬件 DRD 分支里
 #      只要编了 CONFIG_USB_DWC3_HOST 就判 HOST，而 USB_DWC3_DUAL_ROLE 两者都开
-#      → 厂商 DT dr_mode=drd 被无声道成 HOST → gadget 不初始化 → 无 UDC → 无 ttyGS0。
-#      故 C4 = C3 + F 组补丁（强制 peripheral + 强制 susphy/lpm quirk）。
+#      → dr_mode 被无声道成 HOST → gadget 不初始化 → 无 UDC → 无 ttyGS0。
+#   7) C4：F 组补丁本身写错——usb_dr_modes[] 没有 "drd"，只有 host/peripheral/otg，
+#      厂商 DT 的 dr_mode="drd" 实际被归一成 USB_DR_MODE_UNKNOWN→OTG，因此补丁里的
+#      USB_DR_MODE_DRD 不存在，core.c 编译直接失败（本地已复现并修正为 USB_DR_MODE_OTG）。
+#   8) C4 失败日志被 S9 的 tail 顺序遮蔽（s2a3.log 排在最前）→ 已改为优先打 build.log 错误行。
 
 on:
   workflow_dispatch:
@@ -146,7 +149,11 @@ jobs:
         run: |
           bash ../tools/status.sh STEP4-build 开始
           set -o pipefail
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) Image 2>&1 | tee build.log | tail -40
+          if ! make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) Image 2>&1 | tee build.log | tail -40; then
+            ERR=$(grep -E 'error:|Error [0-9]+' build.log | head -4 | tr '\n' '|' | tail -c 700)
+            bash ../tools/status.sh STEP4-build "失败 ${ERR:-见 build.log}"
+            exit 1
+          fi
           ls -la out/arch/arm64/boot/Image
           bash ../tools/status.sh STEP4-build OK
 
@@ -182,6 +189,7 @@ jobs:
             s2a3.log
             ksrc/build.log
             status.txt
+            status-log.txt
           if-no-files-found: warn
           retention-days: 14
 
@@ -197,5 +205,12 @@ jobs:
       - name: S9 状态=失败
         if: failure()
         run: |
-          TAIL=$( (tail -c 600 s2a3.log 2>/dev/null || tail -c 600 s2a2.log 2>/dev/null || tail -c 600 s5.log 2>/dev/null || tail -c 600 s2a.log 2>/dev/null || tail -40 ksrc/build.log 2>/dev/null || echo '无日志') | tr '\n' '|')
-          bash tools/status.sh FAILED "run=${{ github.run_id }} tail=$TAIL"
+          # 优先取编译错误（C4 的教训：s2a3.log 排最前会把真实失败遮住）
+          B=$(grep -E 'error:|Error [0-9]+|undefined reference|No rule to make' ksrc/build.log 2>/dev/null | head -6 | tr '\n' '|' | tail -c 600)
+          T=""
+          for f in s2a.log s2a2.log s2a3.log s5.log; do
+            if [ -s "$f" ]; then T="$T$f:$(tail -c 200 "$f" | tr '\n' '|') "; fi
+          done
+          D="${B:-$T}"
+          [ -n "$D" ] || D='无日志'
+          bash tools/status.sh FAILED "run=${{ github.run_id }} tail=$(printf '%s' "$D" | tail -c 900)"
