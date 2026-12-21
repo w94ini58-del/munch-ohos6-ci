@@ -35,7 +35,7 @@ jobs:
           bash tools/status.sh STEP1-apt 开始
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            build-essential gcc-aarch64-linux-gnu bc bison flex \
+            build-essential gcc-aarch64-linux-gnu bc bison flex file \
             libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 curl xz-utils
           aarch64-linux-gnu-gcc -dumpversion
           bash tools/status.sh STEP1-apt OK
@@ -50,6 +50,13 @@ jobs:
           mkdir -p ksrc && tar -xf "$VER" -C ksrc --strip-components=1
           echo "KVER=$(make -s -C ksrc kernelversion)" >> $GITHUB_ENV
           bash tools/status.sh STEP2-download OK "$VER"
+
+      # 缓存编译产物：S5 之类下游失败时重跑不用再等 30～90 分钟重编（2026-12-21 首次踩）
+      - name: S2b 缓存 out
+        uses: actions/cache@v4
+        with:
+          path: ksrc/out
+          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/probe.c') }}
 
       - name: S3 配置
         working-directory: ksrc
@@ -78,19 +85,7 @@ jobs:
 
       - name: S5 探针 initramfs + boot.img
         run: |
-          bash tools/status.sh STEP5-pack 开始
-          aarch64-linux-gnu-gcc -static -O2 -w -o probe init/probe.c
-          file probe
-          bash tools/mk-initramfs.sh "$PWD/probe" "$PWD/rd.cpio.gz"
-          python3 tools/mk-boot-v3.py \
-            --kernel ksrc/out/arch/arm64/boot/Image \
-            --ramdisk rd.cpio.gz \
-            --cmdline "${CMDLINE}" \
-            -o boot-munch.img
-          ls -la boot-munch.img
-          python3 tools/parse-boot.py boot-munch.img || true
-          sha256sum boot-munch.img | tee boot-munch.sha256
-          bash tools/status.sh STEP5-pack OK
+          bash tools/pack.sh
 
       - name: S6 发布 rolling release
         uses: softprops/action-gh-release@v2
@@ -114,6 +109,7 @@ jobs:
           path: |
             boot-munch.img
             boot-munch.sha256
+            s5.log
             ksrc/build.log
             status.txt
           if-no-files-found: warn
@@ -131,5 +127,5 @@ jobs:
       - name: S9 状态=失败
         if: failure()
         run: |
-          TAIL=$( (tail -40 ksrc/build.log 2>/dev/null || echo '无 build.log') | tr '\n' '|' | tail -c 1200)
+          TAIL=$( (tail -c 900 s5.log 2>/dev/null || tail -40 ksrc/build.log 2>/dev/null || echo '无日志') | tr '\n' '|')
           bash tools/status.sh FAILED "run=${{ github.run_id }} tail=$TAIL"
