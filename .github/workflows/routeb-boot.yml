@@ -1,6 +1,7 @@
 name: routeb-boot
 
 # M1：mainline 6.6.x → arm64 Image → 静态探针 init → initramfs → boot.img(header v3) → rolling release
+# 注：Linux 6.4 已删除 arch/arm64/configs/qcom_defconfig，固用 arm64 defconfig + scripts/config 精简。
 # 每一步都回写 status.txt，失败时能直接看出死在哪一步。
 
 on:
@@ -38,7 +39,7 @@ jobs:
           aarch64-linux-gnu-gcc -dumpversion
           bash tools/status.sh STEP1-apt OK
 
-      - name: S2 取内核源码（tarball，不走 git）
+      - name: S2 取内核源码
         run: |
           bash tools/status.sh STEP2-download 开始
           VER=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/ | grep -oE 'linux-6\.6\.[0-9]+\.tar\.xz' | sort -V | tail -1)
@@ -46,7 +47,6 @@ jobs:
           curl -sSL -o "$VER" "https://cdn.kernel.org/pub/linux/kernel/v6.x/$VER"
           ls -la "$VER"
           mkdir -p ksrc && tar -xf "$VER" -C ksrc --strip-components=1
-          ls ksrc/Makefile
           echo "KVER=$(make -s -C ksrc kernelversion)" >> $GITHUB_ENV
           bash tools/status.sh STEP2-download OK "$VER"
 
@@ -54,7 +54,7 @@ jobs:
         working-directory: ksrc
         run: |
           bash ../tools/status.sh STEP3-config 开始
-          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out qcom_defconfig
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out defconfig
           ./scripts/config --file out/.config \
             -e ARCH_QCOM -e SERIAL_QCOM_GENI -e SERIAL_QCOM_GENI_CONSOLE \
             -e DRM -e DRM_MSM -e DRM_PANEL \
@@ -126,7 +126,7 @@ jobs:
           bash tools/status.sh LATEST "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=$URL"
           bash tools/status.sh OK "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=$URL"
 
-      - name: S9 状态=失败（带尾部日志）
+      - name: S9 状态=失败
         if: failure()
         run: |
           TAIL=$( (tail -40 ksrc/build.log 2>/dev/null || echo '无 build.log') | tr '\n' '|' | tail -c 1200)
