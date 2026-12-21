@@ -1,1 +1,258 @@
-__PLACEHOLDER_WF__
+name: routeb-boot
+
+# M1c：mainline 6.6.x → arm64 Image → 探针 init → boot.img(header v3) → rolling release
+#
+# 已验证事实（别重踩）：
+#   1) header v3 的 fastboot boot 能跑；v3 头 cmdline 不被 ABL 使用（console=/panic= 无效，判据放 init 里）
+#   2) ramdisk 必须 cpio -o -H newc（手搓 cpio 会 Load Error）
+#   3) S2 必须锁死 6.6.x（sort -V 会下到 6.18，补丁对不上）
+#   4) C1 实机：boot OKAY，无 COM / 无 adb / 无 fastboot；600s 后设备自己重启回安卓
+#      → 内核+init 健在，死的只有 USB。
+#   5) C2 实机：仍无 COM。上游原因：arm64 defconfig 无 CONFIG_SM_GCC_8250，
+#      dwc3-qcom 的 dwc3_qcom_clk_init 用 of_clk_get 逐个拿 6 个 gcc 时钟，第一个就 ENOENT
+#      → wrapper probe 失败 → 根本不会创建 dwc3 子设备。
+#   6) C3：已补 SM_GCC_8250（配置硬断言）。同批发现：dwc3_get_dr_mode 在硬件 DRD 分支里
+#      只要编了 CONFIG_USB_DWC3_HOST 就判 HOST，而 USB_DWC3_DUAL_ROLE 两者都开
+#      → dr_mode 被无声道成 HOST → gadget 不初始化 → 无 UDC → 无 ttyGS0。
+#   7) C4：F 组补丁本身写错——usb_dr_modes[] 没有 "drd"，只有 host/peripheral/otg，
+#      厂商 DT 的 dr_mode="drd" 实际被归一成 UNKNOWN→OTG，因此补丁里的
+#      USB_DR_MODE_DRD 不存在，core.c 编译直接失败（已修为 USB_DR_MODE_OTG）。
+#   8) C4 失败日志被 S9 的 tail 顺序遮蔽 → 已改为优先打 build.log 错误行，且 status-log.txt 留全历史。
+#   9) C5 实机：仍无 COM（300s）。逐行读 dwc3_qcom_probe() 又找到三处硬失败（均为厂商 DT 与
+#      mainline 假设不一致）：reset 索引属厂商 GCC、6 个 gcc 时钟索引属厂商编号、
+#      厂君 DT 无 interconnects 而 dwc3_qcom_interconnect_init() 会 goto depopulate
+#      把刚注册的 dwc3 core 拆掉。C6 = C5 + G 组（三者全部可选化）。
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'init/**'
+      - '.github/workflows/routeb-boot.yml'
+      # 不要放 tools/** —— 改脚本会触发重建，cancel-in-progress 会直接掉正在跑的编译
+
+permissions:
+  contents: write
+
+concurrency:
+  group: routeb-boot
+  cancel-in-progress: true
+
+env:
+  CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=8 ignore_loglevel panic=300 earlycon=qcom_geni,0x00a90000,115200"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: S1 依赖
+        run: |
+          bash tools/status.sh STEP1-apt 开始
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross \
+            bc bison flex file libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 curl xz-utils
+          aarch64-linux-gnu-gcc -dumpversion
+          echo 'int main(void){return 0;}' | aarch64-linux-gnu-gcc -static -x c - -o /tmp/cc_ok
+          file /tmp/cc_ok
+          bash tools/status.sh STEP1-apt OK
+
+      - name: S2 取内核源码
+        run: |
+          bash tools/status.sh STEP2-download 开始
+          VER=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/ | grep -oE 'linux-6\.6\.[0-9]+\.tar\.xz' | sort -V | tail -1)
+          case "$VER" in linux-6.6.*) ;; *) echo "版本不对：$VER"; exit 1;; esac
+          echo "VER=$VER" >> $GITHUB_ENV
+          curl -sSL -o "$VER" "https://cdn.kernel.org/pub/linux/kernel/v6.x/$VER"
+          ls -la "$VER"
+          mkdir -p ksrc && tar -xf "$VER" -C ksrc --strip-components=1
+          KVER=$(make -s -C ksrc kernelversion)
+          case "$KVER" in 6.6.*) ;; *) echo "KVER 不是 6.6：$KVER"; exit 1;; esac
+          echo "KVER=$KVER" >> $GITHUB_ENV
+          bash tools/status.sh STEP2-download OK "$VER"
+
+      - name: S2a C线 A/B/C（compatible / 严格等 PHY / UFS PHY）
+        working-directory: ksrc
+        run: |
+          set -o pipefail
+          bash ../tools/status.sh STEP2a-patch 开始
+          if ! python3 ../tools/patch-c-line.py . 2>&1 | tee ../s2a.log; then
+            bash ../tools/status.sh STEP2a-patch "失败 $(tail -c 700 ../s2a.log | tr '\n' '|')"
+            exit 1
+          fi
+          bash ../tools/status.sh STEP2a-patch OK
+
+      - name: S2a2 C线 D/E（HS PHY 供电降级 + dwc3 寄存器映射冲突）
+        working-directory: ksrc
+        run: |
+          set -o pipefail
+          bash ../tools/status.sh STEP2a2-phy 开始
+          if ! python3 ../tools/patch-dephy.py . 2>&1 | tee ../s2a2.log; then
+            bash ../tools/status.sh STEP2a2-phy "失败 $(tail -c 700 ../s2a2.log | tr '\n' '|')"
+            exit 1
+          fi
+          bash ../tools/status.sh STEP2a2-phy OK
+
+      - name: S2a3 C线 F（强制 peripheral + susphy quirk）
+        working-directory: ksrc
+        run: |
+          set -o pipefail
+          bash ../tools/status.sh STEP2a3-role 开始
+          if ! python3 ../tools/patch-f-role.py . 2>&1 | tee ../s2a3.log; then
+            bash ../tools/status.sh STEP2a3-role "失败 $(tail -c 700 ../s2a3.log | tr '\n' '|')"
+            exit 1
+          fi
+          bash ../tools/status.sh STEP2a3-role OK
+
+      - name: S2a4 C线 G（wrapper 容忍缺 reset/时钟/ICC）
+        working-directory: ksrc
+        run: |
+          set -o pipefail
+          bash ../tools/status.sh STEP2a4-wrap 开始
+          if ! python3 ../tools/patch-g-wrap.py . 2>&1 | tee ../s2a4.log; then
+            bash ../tools/status.sh STEP2a4-wrap "失败 $(tail -c 700 ../s2a4.log | tr '\n' '|')"
+            exit 1
+          fi
+          bash ../tools/status.sh STEP2a4-wrap OK
+
+      - name: S2b 缓存 out
+        uses: actions/cache@v4
+        with:
+          path: ksrc/out
+          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/**', 'tools/patch-c-line.py', 'tools/patch-dephy.py', 'tools/patch-f-role.py', 'tools/patch-g-wrap.py') }}
+
+      - name: S3 配置
+        working-directory: ksrc
+        run: |
+          bash ../tools/status.sh STEP3-config 开始
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out defconfig
+          ./scripts/config --file out/.config \
+            -e ARCH_QCOM -e SERIAL_QCOM_GENI -e SERIAL_QCOM_GENI_CONSOLE \
+            -e QCOM_RPMH -e QCOM_SMD_RPM -e QCOM_CLK_RPMH -e QCOM_CLK_SMD_RPM -e QCOM_RPMHPD \
+            -e COMMON_CLK_QCOM -e QCOM_GDSC -e SM_GCC_8250 -e SM_DISPCC_8250 \
+            -e PINCTRL_SM8250 -e REGULATOR_QCOM_RPMH \
+            -e DRM -e DRM_MSM -e DRM_PANEL \
+            -e FRAMEBUFFER_CONSOLE -e DRM_FBDEV_EMULATION -e FB_SIMPLE \
+            -e USB -e USB_GADGET -e USB_G_SERIAL -e USB_CONFIGFS -e USB_CONFIGFS_ACM \
+            -e USB_DWC3 -e USB_DWC3_QCOM -e USB_DWC3_DUAL_ROLE \
+            -e PHY_QCOM_QMP -e PHY_QCOM_QMP_UFS -e PHY_QCOM_QMP_COMBO -e PHY_QCOM_SNPS_FEMTO_V2 -e PHY_QCOM_QUSB2 \
+            -e PSTORE -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG \
+            -e SCSI -e BLK_DEV_SD -e SCSI_UFSHCD -e SCSI_UFSHCD_PLATFORM -e SCSI_UFS_QCOM -e SCSI_UFS_BSG \
+            -e QCOM_COMMAND_DB -e QCOM_LLCC -e INTERCONNECT_QCOM -e INTERCONNECT_QCOM_SM8250 -e ARM_SMMU \
+            -e F2FS_FS -e F2FS_FS_XATTR -e F2FS_FS_POSIX_ACL \
+            -e FS_ENCRYPTION -e FS_ENCRYPTION_INLINE_CRYPT \
+            -e QUOTA -e UNICODE -e EXT4_FS -e EXT4_FS_POSIX_ACL \
+            -e DEVTMPFS -e DEVTMPFS_MOUNT -e CMDLINE_EXTEND -e BLK_DEV_INITRD -e RD_GZIP \
+            -d MODULES -d MODULE_SIG -d DEBUG_INFO -d WERROR
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
+          echo '=== 关键项自检 ==='
+          MISS=0
+          for s in ARCH_QCOM USB_GADGET USB_DWC3 USB_DWC3_QCOM PHY_QCOM_SNPS_FEMTO_V2 PHY_QCOM_QMP_UFS SCSI SCSI_UFS_QCOM SCSI_UFSHCD_PLATFORM BLK_DEV_SD PSTORE_RAM F2FS_FS EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD SM_GCC_8250 QCOM_GDSC QCOM_CLK_RPMH; do
+            if grep -qE "^CONFIG_${s}=" out/.config; then echo "OK  ${s}"; else echo "MISS ${s}"; MISS=$((MISS+1)); fi
+          done
+          if ! grep -q '^CONFIG_SM_GCC_8250=' out/.config; then
+            bash ../tools/status.sh STEP3-config "失败 CONFIG_SM_GCC_8250 未生效"
+            exit 1
+          fi
+          bash ../tools/status.sh STEP3-config OK "miss=$MISS"
+
+      - name: S4 编 Image
+        working-directory: ksrc
+        run: |
+          bash ../tools/status.sh STEP4-build 开始
+          set -o pipefail
+          if ! make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) Image 2>&1 | tee build.log | tail -40; then
+            ERR=$(grep -E 'error:|Error [0-9]+' build.log | head -4 | tr '\n' '|' | tail -c 700)
+            bash ../tools/status.sh STEP4-build "失败 ${ERR:-见 build.log}"
+            exit 1
+          fi
+          ls -la out/arch/arm64/boot/Image
+          bash ../tools/status.sh STEP4-build OK
+
+      - name: S4b 编主线 DT（Plan D 主线 DT + peripheral）
+        working-directory: ksrc
+        run: |
+          bash ../tools/status.sh STEP4b-dtb 开始
+          D=arch/arm64/boot/dts/qcom/zz-munch-usb.dts
+          {
+            echo '#include "sm8250-mtp.dts"'
+            echo
+            echo '&usb_1_dwc3 {'
+            printf '\t/delete-property/ dr_mode;\n'
+            printf '\tdr_mode = "peripheral";\n'
+            echo '};'
+            echo
+            echo '&usb_2_dwc3 {'
+            printf '\t/delete-property/ dr_mode;\n'
+            printf '\tdr_mode = "peripheral";\n'
+            echo '};'
+          } > "$D"
+          cat "$D"
+          if ! make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out qcom/zz-munch-usb.dtb 2>&1 | tail -20; then
+            bash ../tools/status.sh STEP4b-dtb "失败 dtc"
+            exit 1
+          fi
+          ls -l out/arch/arm64/boot/dts/qcom/zz-munch-usb.dtb
+          bash ../tools/status.sh STEP4b-dtb OK
+
+      - name: S5 探针 initramfs + boot.img
+        run: |
+          bash tools/pack.sh
+
+      - name: S6 发布 rolling release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: routeb-latest
+          prerelease: true
+          make_latest: "false"
+          body: |
+            自动构建 linux ${{ env.KVER }}
+            固定下载：/releases/download/latest/boot-munch.img
+          files: |
+            boot-munch.img
+            boot-munch.sha256
+
+      - name: S7 artifact（失败也传）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: routeb-boot
+          path: |
+            boot-munch.img
+            boot-munch.sha256
+            s5.log
+            s2a.log
+            s2a2.log
+            s2a3.log
+            s2a4.log
+            ksrc/build.log
+            status.txt
+            status-log.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: S8 状态=完成
+        if: success()
+        run: |
+          SHA=$(sha256sum boot-munch.img | cut -d' ' -f1)
+          SIZE=$(stat -c%s boot-munch.img)
+          URL="https://github.com/${{ github.repository }}/releases/download/latest/boot-munch.img"
+          bash tools/status.sh LATEST "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=$URL"
+          bash tools/status.sh OK "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=$URL"
+
+      - name: S9 状态=失败
+        if: failure()
+        run: |
+          # 优先取编译错误（C4 的教训：s2a3.log 排最前会把真实失败遮住）
+          B=$(grep -E 'error:|Error [0-9]+|undefined reference|No rule to make' ksrc/build.log 2>/dev/null | head -6 | tr '\n' '|' | tail -c 600)
+          T=""
+          for f in s2a.log s2a2.log s2a3.log s2a4.log s5.log; do
+            if [ -s "$f" ]; then T="$T$f:$(tail -c 200 "$f" | tr '\n' '|') "; fi
+          done
+          D="${B:-$T}"
+          [ -n "$D" ] || D='无日志'
+          bash tools/status.sh FAILED "run=${{ github.run_id }} tail=$(printf '%s' "$D" | tail -c 900)"
