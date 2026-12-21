@@ -116,3 +116,4 @@
 2026-12-21T21:44:58Z STEP5-pack 开始(boot.img)
 2026-12-21T21:44:59Z STEP5-pack OK
 2026-12-21T21:45:10Z OK linux=6.6.166 size=75485184 sha256=4e4c448086bd9e94b0602dc32f835cabfa4e953553bf3901aa02d202312913a6 url=https://github.com/w94ini58-del/munch-ohos6-ci/releases/download/latest/boot-munch.img
+2026-12-21T22:01:46Z STEP1-apt 开始
