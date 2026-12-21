@@ -2,11 +2,12 @@ name: routeb-boot
 
 # M1c：mainline 6.6.x → arm64 Image → 探针 init(不带依赖任何控制台) → boot.img(header v3) → rolling release
 # 关键结论（2026-12-21 实测）：
-#   1) header v3 的 fastboot boot 是通的，内核确实被执行（探针 init 自己 reboot(2) 能自愈回来）
+#   1) header v3 的 fastboot boot 是通的，内核确实被执行（探针 init 自己 sleep 420s 会让设备消失 7 分钟，基线 reboot→ADB=35s）
 #   2) v3 头的 cmdline 不被 ABL 使用，panic=/console= 全部无效 —— 判据必须放在 init 里
 #   3) ramdisk 必须用 cpio -o -H newc 官方打包，手搓 cpio 会被 ABL 报 Load Error
-#   4) gadget 控制台没起来（大概率 mainline dwc3 不认厂商 DT 的 qcom,dwc3）→ 改走 userdata dump 通道
-#   5) F2FS + FS_ENCRYPTION 必开：init 要能挂 userdata 把 dmesg/DT 写成文件，Android 起来后 adb pull
+#   4) gadget 控制台没起来；v8 管道探针实测 code=2 => /sys/class/block 都不存在 => 内核没有 block 设备
+#   5) 根因（从 user 的 boot-v56-final.img 解出 IKCONFIG 比对）：它是 4.19.325，带 SCSI_UFS_QCOM / DWC3_QCOM /
+#      DEVTMPFS_MOUNT / F2FS；我们 arm64 defconfig 没有 SCSI 和 UFS 栈 —— 所以看不到 userdata。本版补齐。
 
 on:
   workflow_dispatch:
@@ -77,16 +78,19 @@ jobs:
             -e DRM -e DRM_MSM -e DRM_PANEL \
             -e FRAMEBUFFER_CONSOLE -e DRM_FBDEV_EMULATION -e FB_SIMPLE \
             -e USB -e USB_GADGET -e USB_G_SERIAL -e USB_CONFIGFS -e USB_CONFIGFS_ACM \
-            -e USB_DWC3 -e USB_DWC3_QCOM \
-            -e PHY_QCOM_QMP -e PHY_QCOM_SNPS_FEMTO_V2 -e PHY_QCOM_QUSB2 \
+            -e USB_DWC3 -e USB_DWC3_QCOM -e USB_DWC3_DUAL_ROLE \
+            -e PHY_QCOM_QMP -e PHY_QCOM_QMP_UFS -e PHY_QCOM_QMP_COMBO -e PHY_QCOM_SNPS_FEMTO_V2 -e PHY_QCOM_QUSB2 \
             -e PSTORE -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG \
+            -e SCSI -e BLK_DEV_SD -e SCSI_UFSHCD -e SCSI_UFSHCD_PLATFORM -e SCSI_UFS_QCOM -e SCSI_UFS_BSG \
+            -e QCOM_COMMAND_DB -e QCOM_LLCC -e INTERCONNECT_QCOM -e INTERCONNECT_QCOM_SM8250 -e ARM_SMMU \
             -e F2FS_FS -e F2FS_FS_XATTR -e F2FS_FS_POSIX_ACL \
             -e FS_ENCRYPTION -e FS_ENCRYPTION_INLINE_CRYPT \
             -e QUOTA -e UNICODE -e EXT4_FS -e EXT4_FS_POSIX_ACL \
             -e DEVTMPFS -e DEVTMPFS_MOUNT -e CMDLINE_EXTEND -e BLK_DEV_INITRD -e RD_GZIP \
             -d MODULES -d MODULE_SIG -d DEBUG_INFO -d WERROR
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
-          for s in ARCH_QCOM USB_GADGET USB_DWC3 USB_DWC3_QCOM PHY_QCOM_SNPS_FEMTO_V2 PSTORE_RAM F2FS_FS FS_ENCRYPTION QUOTA UNICODE EXT4_FS DEVTMPFS BLK_DEV_INITRD MODULES; do grep -E "^CONFIG_${s}=" out/.config || echo "CONFIG_${s}= (未生效)"; done
+          echo '=== 关键项自检（必须全部出现 =y）==='
+          for s in ARCH_QCOM USB_GADGET USB_DWC3 USB_DWC3_QCOM PHY_QCOM_QMP_UFS SCSI SCSI_UFS_QCOM SCSI_UFSHCD_PLATFORM BLK_DEV_SD PSTORE_RAM F2FS_FS FS_ENCRYPTION QUOTA UNICODE EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD MODULES; do grep -E "^CONFIG_${s}=" out/.config || echo "CONFIG_${s}= (未生效)"; done
           bash ../tools/status.sh STEP3-config OK
 
       - name: S4 编 Image
