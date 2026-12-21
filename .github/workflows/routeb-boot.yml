@@ -10,7 +10,7 @@ name: routeb-boot
 #      DEVTMPFS_MOUNT / F2FS；我们 arm64 defconfig 没有 SCSI 和 UFS 栈 —— 所以看不到 userdata。本版补齐。
 #   6) C 线（2026-12-22 基于 v62 真机 DT 全属性）：厂商节点 compatible 与 mainline 全不一致，
 #      USB wrapper 是 qcom,dwc-usb3-msm、UFS PHY 是 qcom,ufs-phy-qmp-v4，且 usb-phy 双 phandle 会让 dwc3 永久 defer。
-#      S2a 就是在源码里把这三个匹配/容错点打上（断言失败即停，不静默）。
+#      S2a 调用 tools/patch-c-line.py（regex 定位、幂等、失败打 DIAG 并写 status.txt）。
 
 on:
   workflow_dispatch:
@@ -66,33 +66,12 @@ jobs:
       - name: S2a C线补丁（厂商 DT compatible / defer 容错 / UFS PHY）
         working-directory: ksrc
         run: |
+          set -o pipefail
           bash ../tools/status.sh STEP2a-patch 开始
-          python3 - <<'EOF'
-          import sys
-          def patch(p, old, new, cnt=1, tag=""):
-              s = open(p).read()
-              n = s.count(old)
-              if n != cnt:
-                  sys.exit("断言失败 %s: 期望 %d 处, 实际 %d 处, 文件 %s" % (tag, cnt, n, p))
-              open(p, "w").write(s.replace(old, new))
-              print("OK %-8s %s" % (tag, p))
-          # A: 厂商 wrapper 节点是 qcom,dwc-usb3-msm，不是 qcom,dwc3
-          patch("drivers/usb/dwc3/dwc3-qcom.c",
-                '\t{ .compatible = "qcom,dwc3" },',
-                '\t{ .compatible = "qcom,dwc3" },\n\t{ .compatible = "qcom,dwc-usb3-msm" }, /* munch */', 1, "A-wrapper")
-          # B: 厂商 usb-phy 是双 phandle 指向 generic phy，会永久 -EPROBE_DEFER 卡死 dwc3；当没 phy 处理
-          for w in ("usb2", "usb3"):
-              patch("drivers/usb/dwc3/core.c",
-                    '\t\tif (ret == -ENXIO || ret == -ENODEV)\n\t\t\tdwc->%s_phy = NULL;' % w,
-                    '\t\tif (ret == -ENXIO || ret == -ENODEV || ret == -EPROBE_DEFER)\n\t\t\tdwc->%s_phy = NULL;' % w, 1, "B-" + w)
-          # C: UFS PHY 是 qcom,ufs-phy-qmp-v4（sm8250 配置），不加则 ufshc 永远 deferred
-          patch("drivers/phy/qualcomm/phy-qcom-qmp-ufs.c",
-                '\t\t.compatible = "qcom,sm8250-qmp-ufs-phy",\n\t\t.data = &sm8250_ufsphy_cfg,',
-                '\t\t.compatible = "qcom,sm8250-qmp-ufs-phy",\n\t\t.data = &sm8250_ufsphy_cfg,\n\t}, {\n\t\t.compatible = "qcom,ufs-phy-qmp-v4",\n\t\t.data = &sm8250_ufsphy_cfg,', 1, "C-ufsphy")
-          print("三组补丁全部命中")
-          EOF
-          grep -c "qcom,dwc-usb3-msm" drivers/usb/dwc3/dwc3-qcom.c
-          grep -c "qcom,ufs-phy-qmp-v4" drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+          if ! python3 ../tools/patch-c-line.py . 2>&1 | tee ../s2a.log; then
+            bash ../tools/status.sh STEP2a-patch "失败 $(tail -c 700 ../s2a.log | tr '\n' '|')"
+            exit 1
+          fi
           bash ../tools/status.sh STEP2a-patch OK
 
       - name: S2b 缓存 out
@@ -164,6 +143,7 @@ jobs:
             boot-munch.img
             boot-munch.sha256
             s5.log
+            s2a.log
             ksrc/build.log
             status.txt
           if-no-files-found: warn
@@ -181,5 +161,5 @@ jobs:
       - name: S9 状态=失败
         if: failure()
         run: |
-          TAIL=$( (tail -c 900 s5.log 2>/dev/null || tail -40 ksrc/build.log 2>/dev/null || echo '无日志') | tr '\n' '|')
+          TAIL=$( (tail -c 600 s5.log 2>/dev/null || tail -c 600 s2a.log 2>/dev/null || tail -40 ksrc/build.log 2>/dev/null || echo '无日志') | tr '\n' '|')
           bash tools/status.sh FAILED "run=${{ github.run_id }} tail=$TAIL"
