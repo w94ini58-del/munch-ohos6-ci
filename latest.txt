@@ -1,3 +1,3 @@
 LATEST
-2026-12-21T11:43:22Z
-linux=6.6.166 size=75005952 sha256=9b624e93ff2def30c0b650db6a3312868ea4376669518904c2554dbd6908a5ac url=https://github.com/w94ini58-del/munch-ohos6-ci/releases/download/latest/boot-munch.img
+2026-12-21T13:05:00Z
+linux=6.19.14 size=93724672 sha256=722ca68e4fe796828012870aaae5b64b5881fbc79a99ab38a805625b49b32432 url=https://github.com/w94ini58-del/munch-ohos6-ci/releases/download/latest/boot-munch.img cdn=https://aka.doubaocdn.com/s/3WLiN9XSsu
