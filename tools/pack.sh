@@ -1,16 +1,13 @@
 #!/bin/bash
-# S5：编静态探针 probe-v6 → initramfs → boot.img(header v3)
-# 任何子步骤失败都把日志尾部写进 status.txt，这样不用拿 Actions 日志也能远程定位。
-# 注：initramfs 必用 tools/mk-initramfs.sh（cpio -o -H newc），手搓 cpio 会被 ABL 报
-#     "Failed to load/authenticate boot image: Load Error"（2026-12-21 实证）。
+# S5：编静态探针 probe-v7 → initramfs → boot.img(header v3)
+# probe-v7 = v5 + 时间编码通道（串口不通时用重启延时把 USB 链卡点和 kmsg 关键词报回来）。
 set -o pipefail
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT" || exit 1
 LOG=s5.log
 : > "$LOG"
 
-# probe-v6 = v5 + 时间编码通道：串口不通时用重启延时（120+code*60 秒）回报 USB 链卡在哪级
-INIT_SRC=${INIT_SRC:-init/probe-v6.c}
+INIT_SRC=${INIT_SRC:-init/probe-v7.c}
 
 dump_status() {
   TAIL=$(tail -c 900 "$LOG" 2>/dev/null | tr '\n' '|')
