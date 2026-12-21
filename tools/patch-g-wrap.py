@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """munch C 线 G 组补丁（C6）：让 dwc3-qcom wrapper 在“厂商 DT 与 mainline 假设不一致”时活下来。
 
 C5 实机：无 COM（300s），说明 A~F 之后 wrapper 仍然没把 dwc3 core 交给内核。
@@ -16,20 +17,43 @@ C5 实机：无 COM（300s），说明 A~F 之后 wrapper 仍然没把 dwc3 core
     → 原代码 goto depopulate，把刚 of_platform 注册好的 dwc3 core 又拆掉。
     修：-ENODEV/-ENOENT 视为“没有 ICC”，跳过带宽投票。
 
+C9 追加：本脚本开头会顺手调用 tools/patch-h-phy.py（H 组：core 容忍 generic phy 的
+-EPROBE_DEFER）。C7 时间编码已证 wrapper 绑上了、但 a600000.dwc3 没绑驱动。
+
 用法：python3 patch-g-wrap.py <kernel_src_dir>
 幂等：含标记即 already 退 0；锚点不匹配打 DIAG 退 2。
 """
 import os
+import subprocess
 import sys
 
 F = "drivers/usb/dwc3/dwc3-qcom.c"
 MARK = "munch-c-line-wrap"
 
 
+def apply_h(root):
+    """H 组：core.c 的 generic phy 放行 -EPROBE_DEFER（defer 就当没 phy）。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    h = os.path.join(here, "patch-h-phy.py")
+    if not os.path.exists(h):
+        print("DIAG-WARN: 未找到 %s，H 组跳过" % h)
+        return 0
+    r = subprocess.run([sys.executable, h, root], capture_output=True, text=True)
+    print((r.stdout or "").strip())
+    if r.returncode != 0:
+        print("DIAG-FAIL: H 组失败 rc=%d %s" % (r.returncode, (r.stderr or "").strip()[:300]))
+        return 2
+    return 0
+
+
 def main():
     if len(sys.argv) != 2:
         print("usage: patch-g-wrap.py <kernel_src_dir>")
         sys.exit(64)
+
+    if apply_h(sys.argv[1]) != 0:
+        sys.exit(2)
+
     p = os.path.join(sys.argv[1], F)
     if not os.path.exists(p):
         print("DIAG-FAIL: %s 不存在" % F)
