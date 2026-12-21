@@ -11,6 +11,8 @@ name: routeb-boot
 #   6) C 线（2026-12-22 基于 v62 真机 DT 全属性）：厂商节点 compatible 与 mainline 全不一致，
 #      USB wrapper 是 qcom,dwc-usb3-msm、UFS PHY 是 qcom,ufs-phy-qmp-v4，且 usb-phy 双 phandle 会让 dwc3 永久 defer。
 #      S2a 调用 tools/patch-c-line.py（regex 定位、幂等、失败打 DIAG 并写 status.txt）。
+#   7) 2026-12-22 实证：S2 原写法会下到 6.18（目录里最高版本），而 6.18 的 dwc3-qcom 结构不同，
+#      补丁自然打不上。现锁死 6.6.x + 加两道版本断言。
 
 on:
   workflow_dispatch:
@@ -55,12 +57,15 @@ jobs:
       - name: S2 取内核源码
         run: |
           bash tools/status.sh STEP2-download 开始
-          VER=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/ | grep -oE 'linux-6\.[0-9]+\.[0-9]+\.tar\.xz' | sort -V | tail -1)
+          VER=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/ | grep -oE 'linux-6\.6\.[0-9]+\.tar\.xz' | sort -V | tail -1)
+          case "$VER" in linux-6.6.*) ;; *) echo "版本不对：$VER"; exit 1;; esac
           echo "VER=$VER" >> $GITHUB_ENV
           curl -sSL -o "$VER" "https://cdn.kernel.org/pub/linux/kernel/v6.x/$VER"
           ls -la "$VER"
           mkdir -p ksrc && tar -xf "$VER" -C ksrc --strip-components=1
-          echo "KVER=$(make -s -C ksrc kernelversion)" >> $GITHUB_ENV
+          KVER=$(make -s -C ksrc kernelversion)
+          case "$KVER" in 6.6.*) ;; *) echo "KVER 不是 6.6：$KVER"; exit 1;; esac
+          echo "KVER=$KVER" >> $GITHUB_ENV
           bash tools/status.sh STEP2-download OK "$VER"
 
       - name: S2a C线补丁（厂商 DT compatible / defer 容错 / UFS PHY）
