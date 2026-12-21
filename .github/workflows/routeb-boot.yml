@@ -15,9 +15,13 @@ name: routeb-boot
 #      只要编了 CONFIG_USB_DWC3_HOST 就判 HOST，而 USB_DWC3_DUAL_ROLE 两者都开
 #      → dr_mode 被无声道成 HOST → gadget 不初始化 → 无 UDC → 无 ttyGS0。
 #   7) C4：F 组补丁本身写错——usb_dr_modes[] 没有 "drd"，只有 host/peripheral/otg，
-#      厂商 DT 的 dr_mode="drd" 实际被归一成 USB_DR_MODE_UNKNOWN→OTG，因此补丁里的
-#      USB_DR_MODE_DRD 不存在，core.c 编译直接失败（本地已复现并修正为 USB_DR_MODE_OTG）。
-#   8) C4 失败日志被 S9 的 tail 顺序遮蔽（s2a3.log 排在最前）→ 已改为优先打 build.log 错误行。
+#      厂商 DT 的 dr_mode="drd" 实际被归一成 UNKNOWN→OTG，因此补丁里的
+#      USB_DR_MODE_DRD 不存在，core.c 编译直接失败（已修为 USB_DR_MODE_OTG）。
+#   8) C4 失败日志被 S9 的 tail 顺序遮蔽 → 已改为优先打 build.log 错误行，且 status-log.txt 留全历史。
+#   9) C5 实机：仍无 COM（300s）。逐行读 dwc3_qcom_probe() 又找到三处硬失败（均为厂商 DT 与
+#      mainline 假设不一致）：reset 索引属厂商 GCC、6 个 gcc 时钟索引属厂商编号、
+#      厂君 DT 无 interconnects 而 dwc3_qcom_interconnect_init() 会 goto depopulate
+#      把刚注册的 dwc3 core 拆掉。C6 = C5 + G 组（三者全部可选化）。
 
 on:
   workflow_dispatch:
@@ -103,11 +107,22 @@ jobs:
           fi
           bash ../tools/status.sh STEP2a3-role OK
 
+      - name: S2a4 C线 G（wrapper 容忍缺 reset/时钟/ICC）
+        working-directory: ksrc
+        run: |
+          set -o pipefail
+          bash ../tools/status.sh STEP2a4-wrap 开始
+          if ! python3 ../tools/patch-g-wrap.py . 2>&1 | tee ../s2a4.log; then
+            bash ../tools/status.sh STEP2a4-wrap "失败 $(tail -c 700 ../s2a4.log | tr '\n' '|')"
+            exit 1
+          fi
+          bash ../tools/status.sh STEP2a4-wrap OK
+
       - name: S2b 缓存 out
         uses: actions/cache@v4
         with:
           path: ksrc/out
-          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/**', 'tools/patch-c-line.py', 'tools/patch-dephy.py', 'tools/patch-f-role.py') }}
+          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/**', 'tools/patch-c-line.py', 'tools/patch-dephy.py', 'tools/patch-f-role.py', 'tools/patch-g-wrap.py') }}
 
       - name: S3 配置
         working-directory: ksrc
@@ -187,6 +202,7 @@ jobs:
             s2a.log
             s2a2.log
             s2a3.log
+            s2a4.log
             ksrc/build.log
             status.txt
             status-log.txt
@@ -208,7 +224,7 @@ jobs:
           # 优先取编译错误（C4 的教训：s2a3.log 排最前会把真实失败遮住）
           B=$(grep -E 'error:|Error [0-9]+|undefined reference|No rule to make' ksrc/build.log 2>/dev/null | head -6 | tr '\n' '|' | tail -c 600)
           T=""
-          for f in s2a.log s2a2.log s2a3.log s5.log; do
+          for f in s2a.log s2a2.log s2a3.log s2a4.log s5.log; do
             if [ -s "$f" ]; then T="$T$f:$(tail -c 200 "$f" | tr '\n' '|') "; fi
           done
           D="${B:-$T}"
