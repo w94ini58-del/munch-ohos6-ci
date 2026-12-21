@@ -1,5 +1,5 @@
 #!/bin/bash
-# S5：编静态探针 → initramfs → boot.img(header v3)
+# S5：编静态探针 probe-v3 → initramfs → boot.img(header v3)
 # 任何子步骤失败都把日志尾部写进 status.txt，这样不用拿 Actions 日志也能远程定位。
 set -o pipefail
 ROOT=$(git rev-parse --show-toplevel)
@@ -12,8 +12,8 @@ dump_status() {
   bash tools/status.sh STEP5-pack "失败@$1 tail=$TAIL"
 }
 
-bash tools/status.sh STEP5-pack '开始(编 probe)'
-if ! { aarch64-linux-gnu-gcc -static -O2 -w -o probe init/probe.c && file probe; } >>"$LOG" 2>&1; then
+bash tools/status.sh STEP5-pack '开始(编 probe-v3)'
+if ! { aarch64-linux-gnu-gcc -static -O2 -w -o probe init/probe-v3.c && file probe; } >>"$LOG" 2>&1; then
   dump_status gcc; exit 1
 fi
 
