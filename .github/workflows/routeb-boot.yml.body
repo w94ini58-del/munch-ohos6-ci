@@ -1,0 +1,24 @@
+name: routeb-boot
+
+# M1：mainline 6.6.x → arm64 Image → 静态探针 init → initramfs → boot.img(header v3) → rolling release
+# 注：Linux 6.4 已删除 arch/arm64/configs/qcom_defconfig，固用 arm64 defconfig + scripts/config 精简。
+# 每一步都回写 status.txt，失败时能直接看出死在哪一步。
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'init/**'
+      - '.github/workflows/routeb-boot.yml'
+      # 注意：不要放 tools/** —— 改脚本会触发重建，concurrency.cancel-in-progress
+      # 会直接掉正在跑的编译（2026-12-21 实证：一次 tools 推送让 6.6 内核编译白跑）。
+
+permissions:
+  contents: write
+
+concurrency:
+  group: routeb-boot
+  cancel-in-progress: true
+
+env:
+  CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=8 ignore_loglevel panic=300 earlycon=qcom_geni,0x00a90000,115200"
