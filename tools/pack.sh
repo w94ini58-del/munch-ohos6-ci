@@ -1,13 +1,14 @@
 #!/bin/bash
-# S5：编静态探针 probe-v8 → initramfs → boot.img(header v3)
-# probe-v8 = v5 + 细分诊断码（串口不通时用重启延时把 dwc3 具体失败短语/errno 报回来）。
+# S5：编静态探针 probe-v9 → initramfs → boot.img(header v3)
+# probe-v9 = v8 + 把 "failed to get" 拆来源（30 extcon/31 clocks/32 resets/
+#            33 memory resource/34 platform device/35 icc path/36 interconnect/37 phy/38 clk）。
 set -o pipefail
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT" || exit 1
 LOG=s5.log
 : > "$LOG"
 
-INIT_SRC=${INIT_SRC:-init/probe-v8.c}
+INIT_SRC=${INIT_SRC:-init/probe-v9.c}
 
 dump_status() {
   TAIL=$(tail -c 900 "$LOG" 2>/dev/null | tr '\n' '|')
