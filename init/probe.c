@@ -1,10 +1,4 @@
-/* 路线 B M1 探针 init：只用来看“内核是否起来 + 串口是否通 + 能不能点屏”。
- * 不依赖 OH、不依赖动态库，static 编。
- * 输出三道路径：
- *   1. /dev/console（内核已打开的串口控制台，ttyGS0）
- *   2. /dev/kmsg（pstore/ramoops 能抓到）
- *   3. /dev/fb0（若 simpledrm/msm 提供了 framebuffer）
- */
+/* 路线 B M1 探针 init：只看“内核是否起来 + 串口是否通 + 能不能点屏”。static 编，不依赖任何库。 */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -12,8 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/mount.h>
-#include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -30,28 +24,27 @@ static void out(const char *fmt, ...)
     va_end(ap);
     if (n <= 0) return;
     if (n > (int)sizeof(buf) - 1) n = sizeof(buf) - 1;
-    write(1, buf, n);
-    if (kfd >= 0) write(kfd, buf, n);
+    if (write(1, buf, n) < 0) { /* console 不可写就算了 */ }
+    if (kfd >= 0 && write(kfd, buf, n) < 0) { /* kmsg 不可写就算了 */ }
 }
 
-static int paint(void)
+static void paint(void)
 {
     int w = 1080, h = 2400;
-    unsigned long need = (unsigned long)w * h * 4;
+    size_t need = (size_t)w * h * 4;
     unsigned char *fb;
     int fd = open("/dev/fb0", O_RDWR);
     if (fd < 0) {
         out("[probe] 无 /dev/fb0 (errno=%d)\n", errno);
-        return -1;
+        return;
     }
-    fb = mmap(0, need, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    fb = (unsigned char *)mmap(NULL, need, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (fb == MAP_FAILED) {
         out("[probe] fb mmap 失败 errno=%d\n", errno);
         close(fd);
-        return -1;
+        return;
     }
-    /* 纯绿色满屏：一眼就能区分“黑屏”和“出图了但内容错” */
-    for (unsigned long i = 0; i < (unsigned long)w * h; i++) {
+    for (size_t i = 0; i < (size_t)w * h; i++) {
         fb[i * 4 + 0] = 0x00;
         fb[i * 4 + 1] = 0xFF;
         fb[i * 4 + 2] = 0x00;
@@ -59,12 +52,20 @@ static int paint(void)
     }
     msync(fb, need, MS_SYNC);
     out("[probe] fb 已绘绿屏 %dx%d\n", w, h);
-    return 0;
+    close(fd);
 }
 
 int main(void)
 {
     struct utsname u;
+    struct stat st;
+    const char *nodes[] = {
+        "/sys/class/drm/card0-DSI-1",
+        "/sys/class/graphics/fb0",
+        "/sys/devices/platform/soc/ae00000.qcom,mdss_mdp",
+        NULL,
+    };
+
     mkdir("/proc", 0755); mkdir("/sys", 0755); mkdir("/dev", 0755);
     mount("proc", "/proc", "proc", 0, NULL);
     mount("sysfs", "/sys", "sysfs", 0, NULL);
@@ -76,7 +77,8 @@ int main(void)
     if (uname(&u) == 0)
         out("[probe] uname: %s %s %s\n", u.sysname, u.release, u.machine);
     {
-        char cl[2048] = {0};
+        char cl[2048];
+        memset(cl, 0, sizeof(cl));
         int f = open("/proc/cmdline", O_RDONLY);
         if (f >= 0) {
             ssize_t n = read(f, cl, sizeof(cl) - 1);
@@ -84,18 +86,10 @@ int main(void)
             close(f);
         }
     }
-    out("[probe] 检查面板节点...\n");
-    {
-        const char *c[] = {"/sys/class/drm/card0-DSI-1",
-                          "/sys/class/graphics/fb0",
-                          "/sys/devices/platform/soc/ae00000.qcom,mdss_mdp",
-                          NULL};
-        struct stat st;
-        for (int i = 0; c[i]; i++)
-            out("[probe] %-60s %s\n", c[i], stat(c[i], &st) == 0 ? "存在" : "无");
-    }
+    for (int i = 0; nodes[i]; i++)
+        out("[probe] %-60s %s\n", nodes[i], stat(nodes[i], &st) == 0 ? "存在" : "无");
     paint();
-    out("[probe] 进入待机循环（串口保持），按 Ctrl+A x 退出\n");
+    out("[probe] 进入待机循环（串口保持）\n");
     for (;;) {
         sleep(30);
         out("[probe] alive\n");
