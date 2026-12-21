@@ -1,9 +1,7 @@
 name: routeb-boot
 
-# M1 流水线（在 GitHub 上跑，不在本机跑）：
-#   mainline 6.6.y → arm64 Image → 静态探针 init → initramfs → boot.img(header v3, 无 AVB)
-#   → 发布到 rolling release（固定 URL）+ 把状态写回仓库（status.txt/latest.txt）
-# 状态回写是为了能在任何地方用 raw 链接看进度，不依赖 Actions API。
+# M1：mainline 6.6.x → arm64 Image → 静态探针 init → initramfs → boot.img(header v3) → rolling release
+# 每一步都回写 status.txt，失败时能直接看出死在哪一步。
 
 on:
   workflow_dispatch:
@@ -21,7 +19,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KERNEL_BRANCH: linux-6.6.y
   CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=8 ignore_loglevel panic=300 earlycon=qcom_geni,0x00a90000,115200"
 
 jobs:
@@ -31,25 +28,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 依赖
+      - name: S1 依赖
         run: |
+          bash tools/status.sh STEP1-apt 开始
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
             build-essential gcc-aarch64-linux-gnu bc bison flex \
-            libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 git curl
+            libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 curl xz-utils
+          aarch64-linux-gnu-gcc -dumpversion
+          bash tools/status.sh STEP1-apt OK
 
-      - name: 状态=构建中
-        run: bash tools/status.sh BUILDING "run=${{ github.run_id }}"
-
-      - name: 取 mainline 内核（深度 1）
+      - name: S2 取内核源码（tarball，不走 git）
         run: |
-          git clone --depth 1 --branch ${KERNEL_BRANCH} \
-            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git ksrc
+          bash tools/status.sh STEP2-download 开始
+          VER=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/ | grep -oE 'linux-6\.6\.[0-9]+\.tar\.xz' | sort -V | tail -1)
+          echo "VER=$VER" >> $GITHUB_ENV
+          curl -sSL -o "$VER" "https://cdn.kernel.org/pub/linux/kernel/v6.x/$VER"
+          ls -la "$VER"
+          mkdir -p ksrc && tar -xf "$VER" -C ksrc --strip-components=1
+          ls ksrc/Makefile
           echo "KVER=$(make -s -C ksrc kernelversion)" >> $GITHUB_ENV
+          bash tools/status.sh STEP2-download OK "$VER"
 
-      - name: 配置
+      - name: S3 配置
         working-directory: ksrc
         run: |
+          bash ../tools/status.sh STEP3-config 开始
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out qcom_defconfig
           ./scripts/config --file out/.config \
             -e ARCH_QCOM -e SERIAL_QCOM_GENI -e SERIAL_QCOM_GENI_CONSOLE \
@@ -60,22 +64,23 @@ jobs:
             -d MODULES -d MODULE_SIG -d DEBUG_INFO -d WERROR
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
           grep -E 'CONFIG_(ARCH_QCOM|SERIAL_QCOM_GENI|DRM_MSM|PSTORE_RAM|DEVTMPFS|BLK_DEV_INITRD|MODULES)=' out/.config || true
+          bash ../tools/status.sh STEP3-config OK
 
-      - name: 编 Image
+      - name: S4 编 Image
         working-directory: ksrc
         run: |
+          bash ../tools/status.sh STEP4-build 开始
           set -o pipefail
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) Image 2>&1 | tee build.log | tail -30
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) Image 2>&1 | tee build.log | tail -40
           ls -la out/arch/arm64/boot/Image
+          bash ../tools/status.sh STEP4-build OK
 
-      - name: 编探针 init + initramfs
+      - name: S5 探针 initramfs + boot.img
         run: |
+          bash tools/status.sh STEP5-pack 开始
           aarch64-linux-gnu-gcc -static -O2 -w -o probe init/probe.c
           file probe
           bash tools/mk-initramfs.sh "$PWD/probe" "$PWD/rd.cpio.gz"
-
-      - name: 打 boot.img
-        run: |
           python3 tools/mk-boot-v3.py \
             --kernel ksrc/out/arch/arm64/boot/Image \
             --ramdisk rd.cpio.gz \
@@ -83,9 +88,9 @@ jobs:
             -o boot-munch.img
           ls -la boot-munch.img
           sha256sum boot-munch.img | tee boot-munch.sha256
+          bash tools/status.sh STEP5-pack OK
 
-      - name: 发布 rolling release
-        if: success()
+      - name: S6 发布 rolling release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
@@ -93,13 +98,13 @@ jobs:
           prerelease: true
           make_latest: "false"
           body: |
-            自动构建：linux ${{ env.KVER }}
+            自动构建 linux ${{ env.KVER }}
             固定下载：/releases/download/latest/boot-munch.img
           files: |
             boot-munch.img
             boot-munch.sha256
 
-      - name: 上传 artifact
+      - name: S7 artifact（失败也传）
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -108,19 +113,21 @@ jobs:
             boot-munch.img
             boot-munch.sha256
             ksrc/build.log
+            status.txt
           if-no-files-found: warn
           retention-days: 14
 
-      - name: 状态=完成
+      - name: S8 状态=完成
         if: success()
         run: |
           SHA=$(sha256sum boot-munch.img | cut -d' ' -f1)
           SIZE=$(stat -c%s boot-munch.img)
-          bash tools/status.sh OK "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=https://github.com/${{ github.repository }}/releases/download/latest/boot-munch.img"
-          bash tools/status.sh LATEST "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=https://github.com/${{ github.repository }}/releases/download/latest/boot-munch.img"
+          URL="https://github.com/${{ github.repository }}/releases/download/latest/boot-munch.img"
+          bash tools/status.sh LATEST "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=$URL"
+          bash tools/status.sh OK "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=$URL"
 
-      - name: 状态=失败
+      - name: S9 状态=失败（带尾部日志）
         if: failure()
         run: |
-          tail -60 ksrc/build.log > /tmp/tail.txt 2>/dev/null || echo 'no build log' > /tmp/tail.txt
-          bash tools/status.sh FAILED "run=${{ github.run_id }} 末尾：$(tr '\n' '|' < /tmp/tail.txt | tail -c 1500)"
+          TAIL=$( (tail -40 ksrc/build.log 2>/dev/null || echo '无 build.log') | tr '\n' '|' | tail -c 1200)
+          bash tools/status.sh FAILED "run=${{ github.run_id }} tail=$TAIL"
