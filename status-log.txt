@@ -40,3 +40,4 @@
 2026-12-21T19:35:28Z OK linux=6.6.166 size=75481088 sha256=7279242ee79d888d984f9ab6f07c750a6421d6c3a7abcc2be4f258c9a18b260a url=https://github.com/w94ini58-del/munch-ohos6-ci/releases/download/latest/boot-munch.img
 2026-12-21T19:46:03Z STEP1-apt 开始
 2026-12-21T19:46:28Z STEP1-apt OK
+2026-12-21T19:46:30Z STEP2-download 开始
