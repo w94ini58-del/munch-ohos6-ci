@@ -1,0 +1,115 @@
+name: routeb-boot
+
+# M1：mainline sm8250 内核 → 探针 initramfs → boot.img(v3, 无 AVB) → 发布到 rolling release
+# 设计目的：手机侧无人值守 autopilot 只认一个固定 URL，不需要任何人手工点下载。
+#   https://github.com/w94ini58-del/munch-ohos6-ci/releases/download/latest/boot-munch.img
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'init/**'
+      - 'tools/**'
+      - '.github/workflows/routeb-boot.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: routeb-boot
+  cancel-in-progress: true
+
+env:
+  KERNEL_BRANCH: linux-6.6.y
+  CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=8 ignore_loglevel panic=300 earlycon=qcom_geni,0x00a90000,115200 ohos.boot.hardware=munch default_boot_device=/dev/block/by-name/super"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 依赖
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 git curl
+
+      - name: 取 mainline 内核
+        run: git clone --depth 1 --branch ${{ env.KERNEL_BRANCH }} https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git ksrc
+
+      - name: 配置（sm8250/kona + 串口控制台 + 早期 pstore）
+        working-directory: ksrc
+        run: |
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out qcom_defconfig
+          ./scripts/config --file out/.config \
+            -e ARCH_QCOM -e SERIAL_QCOM_GENI -e SERIAL_QCOM_GENI_CONSOLE \
+            -e DRM -e DRM_MSM -e DRM_PANEL \
+            -e FRAMEBUFFER_CONSOLE -e DRM_FBDEV_EMULATION -e FB_SIMPLE \
+            -e PSTORE -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG \
+            -e DEVTMPFS -e DEVTMPFS_MOUNT -e CMDLINE_EXTEND -e BLK_DEV_INITRD \
+            -d MODULE_SIG -d DEBUG_INFO -d WERROR
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
+          grep -E 'CONFIG_(ARCH_QCOM|SERIAL_QCOM_GENI|DRM_MSM|PSTORE_RAM|DEVTMPFS|BLK_DEV_INITRD)=' out/.config || true
+
+      - name: 编译 Image + dtbs
+        working-directory: ksrc
+        run: |
+          set -o pipefail
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) Image dtbs 2>&1 | tail -40
+
+      - name: 编译探针 init
+        run: |
+          aarch64-linux-gnu-gcc -static -O2 -w -o probe init/probe.c
+          file probe
+          bash tools/mk-initramfs.sh probe "$PWD/rd.cpio.gz"
+
+      - name: 打 boot.img（header v3，无 AVB）
+        run: |
+          python3 tools/mk-boot-v3.py \
+            --kernel ksrc/out/arch/arm64/boot/Image \
+            --ramdisk rd.cpio.gz \
+            --cmdline "${{ env.CMDLINE }}" \
+            -o boot-munch.img
+          ls -la boot-munch.img
+          sha256sum boot-munch.img | tee boot-munch.sha256
+          echo "IMAGE_SHA=$(cut -d' ' -f1 boot-munch.sha256)" >> $GITHUB_ENV
+
+      - name: dtb 清单（munch 相关）
+        run: |
+          { ls -la ksrc/out/arch/arm64/boot/dts/qcom/*sm8250*.dtb 2>/dev/null || echo '无 sm8250 dtb'; } | tee dtb-list.txt
+          if ls ksrc/out/arch/arm64/boot/dts/qcom/*munch*.dtb >/dev/null 2>&1; then
+            echo 'MUNCH_DTB=1' >> $GITHUB_ENV
+          else
+            echo 'MUNCH_DTB=0' >> $GITHUB_ENV
+            echo '::warning::上游无 munch dtb——M1 仍需把 munch-model.dtsi include 进板级 dts，否则上机必黑屏'
+          fi
+
+      - name: 发布到 rolling release（固定 URL）
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: routeb-latest
+          prerelease: true
+          make_latest: false
+          overwrite_files: true
+          body: |
+            M1 自动构建（${{ env.KERNEL_BRANCH }}）
+            sha256: ${{ env.IMAGE_SHA }}
+            munch dtb 存在: ${{ env.MUNCH_DTB }}
+            固定下载地址: /releases/download/latest/boot-munch.img
+          files: |
+            boot-munch.img
+            boot-munch.sha256
+            dtb-list.txt
+
+      - name: 上传 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: routeb-boot
+          path: |
+            boot-munch.img
+            boot-munch.sha256
+            dtb-list.txt
+            ksrc/out/arch/arm64/boot/dts/qcom/*sm8250*.dtb
+          retention-days: 14
