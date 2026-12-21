@@ -8,6 +8,9 @@ name: routeb-boot
 #   4) gadget 控制台没起来；v8 管道探针实测 code=2 => /sys/class/block 都不存在 => 内核没有 block 设备
 #   5) 根因（从 user 的 boot-v56-final.img 解出 IKCONFIG 比对）：它是 4.19.325，带 SCSI_UFS_QCOM / DWC3_QCOM /
 #      DEVTMPFS_MOUNT / F2FS；我们 arm64 defconfig 没有 SCSI 和 UFS 栈 —— 所以看不到 userdata。本版补齐。
+#   6) C 线（2026-12-22 基于 v62 真机 DT 全属性）：厂商节点 compatible 与 mainline 全不一致，
+#      USB wrapper 是 qcom,dwc-usb3-msm、UFS PHY 是 qcom,ufs-phy-qmp-v4，且 usb-phy 双 phandle 会让 dwc3 永久 defer。
+#      S2a 就是在源码里把这三个匹配/容错点打上（断言失败即停，不静默）。
 
 on:
   workflow_dispatch:
@@ -26,7 +29,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=8 ignore_loglevel"
+  CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=8 ignore_loglevel panic=300 earlycon=qcom_geni,0x00a90000,115200"
 
 jobs:
   build:
@@ -59,6 +62,38 @@ jobs:
           mkdir -p ksrc && tar -xf "$VER" -C ksrc --strip-components=1
           echo "KVER=$(make -s -C ksrc kernelversion)" >> $GITHUB_ENV
           bash tools/status.sh STEP2-download OK "$VER"
+
+      - name: S2a C线补丁（厂商 DT compatible / defer 容错 / UFS PHY）
+        working-directory: ksrc
+        run: |
+          bash ../tools/status.sh STEP2a-patch 开始
+          python3 - <<'EOF'
+          import sys
+          def patch(p, old, new, cnt=1, tag=""):
+              s = open(p).read()
+              n = s.count(old)
+              if n != cnt:
+                  sys.exit("断言失败 %s: 期望 %d 处, 实际 %d 处, 文件 %s" % (tag, cnt, n, p))
+              open(p, "w").write(s.replace(old, new))
+              print("OK %-8s %s" % (tag, p))
+          # A: 厂商 wrapper 节点是 qcom,dwc-usb3-msm，不是 qcom,dwc3
+          patch("drivers/usb/dwc3/dwc3-qcom.c",
+                '\t{ .compatible = "qcom,dwc3" },',
+                '\t{ .compatible = "qcom,dwc3" },\n\t{ .compatible = "qcom,dwc-usb3-msm" }, /* munch */', 1, "A-wrapper")
+          # B: 厂商 usb-phy 是双 phandle 指向 generic phy，会永久 -EPROBE_DEFER 卡死 dwc3；当没 phy 处理
+          for w in ("usb2", "usb3"):
+              patch("drivers/usb/dwc3/core.c",
+                    '\t\tif (ret == -ENXIO || ret == -ENODEV)\n\t\t\tdwc->%s_phy = NULL;' % w,
+                    '\t\tif (ret == -ENXIO || ret == -ENODEV || ret == -EPROBE_DEFER)\n\t\t\tdwc->%s_phy = NULL;' % w, 1, "B-" + w)
+          # C: UFS PHY 是 qcom,ufs-phy-qmp-v4（sm8250 配置），不加则 ufshc 永远 deferred
+          patch("drivers/phy/qualcomm/phy-qcom-qmp-ufs.c",
+                '\t\t.compatible = "qcom,sm8250-qmp-ufs-phy",\n\t\t.data = &sm8250_ufsphy_cfg,',
+                '\t\t.compatible = "qcom,sm8250-qmp-ufs-phy",\n\t\t.data = &sm8250_ufsphy_cfg,\n\t}, {\n\t\t.compatible = "qcom,ufs-phy-qmp-v4",\n\t\t.data = &sm8250_ufsphy_cfg,', 1, "C-ufsphy")
+          print("三组补丁全部命中")
+          EOF
+          grep -c "qcom,dwc-usb3-msm" drivers/usb/dwc3/dwc3-qcom.c
+          grep -c "qcom,ufs-phy-qmp-v4" drivers/phy/qualcomm/phy-qcom-qmp-ufs.c
+          bash ../tools/status.sh STEP2a-patch OK
 
       - name: S2b 缓存 out
         uses: actions/cache@v4
