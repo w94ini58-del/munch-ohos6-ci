@@ -9,8 +9,9 @@ on:
   push:
     paths:
       - 'init/**'
-      - 'tools/**'
       - '.github/workflows/routeb-boot.yml'
+      # 不要放 tools/** —— 改脚本会触发重建，concurrency.cancel-in-progress 会
+      # 直接掉正在跑的编译（2026-12-21 实证：一次 tools 推送让 6.6 编译白跑）。
 
 permissions:
   contents: write
@@ -87,6 +88,7 @@ jobs:
             --cmdline "${CMDLINE}" \
             -o boot-munch.img
           ls -la boot-munch.img
+          python3 tools/parse-boot.py boot-munch.img || true
           sha256sum boot-munch.img | tee boot-munch.sha256
           bash tools/status.sh STEP5-pack OK
 
