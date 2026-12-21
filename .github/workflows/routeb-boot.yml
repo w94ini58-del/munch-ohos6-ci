@@ -1,7 +1,11 @@
 name: routeb-boot
 
-# M1：mainline 6.6.x → arm64 Image → 静态探针 init → initramfs → boot.img(header v3) → rolling release
-# 注：Linux 6.4 已删除 arch/arm64/configs/qcom_defconfig，固用 arm64 defconfig + scripts/config 精简。
+# M1b：mainline 6.6.x → arm64 Image → 探针 init(带 USB CDC-ACM 控制台) → boot.img(header v3) → rolling release
+# 关键改动 vs M1：
+#   1) cmdline 去掉 earlycon=qcom_geni —— UART 没被初始化时往 GENI 寄存器写会让 CPU 直接挂死（首轮 8 分钟无反应、panic=300 也没重启，高度可疑）
+#   2) panic=30 —— 任何 panic 都能在 30 秒内自愈重启回 Android，不需要人按电源键
+#   3) 内核里编进 USB gadget（dwc3 + SNPS HS PHY + g_serial），init 再组 configfs ACM，目标是 PC 侧直接出现一个串口
+#   4) 注：Linux 6.4 已删除 arch/arm64/configs/qcom_defconfig，用 arm64 defconfig + scripts/config
 
 on:
   workflow_dispatch:
@@ -20,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=8 ignore_loglevel panic=300 earlycon=qcom_geni,0x00a90000,115200"
+  CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=7 ignore_loglevel panic=30"
 
 jobs:
   build:
@@ -33,15 +37,12 @@ jobs:
         run: |
           bash tools/status.sh STEP1-apt 开始
           sudo apt-get update -qq
-          # libc6-dev-arm64-cross / linux-libc-dev-arm64-cross 必须显式装：
-          # 缺了的话交叉 gcc 会回落去用宿主机的 /usr/include，直接报
-          #   features-time64.h: bits/wordsize.h: No such file or directory
-          # （2026-12-21 就是这么挂的）
+          # libc6-dev-arm64-cross / linux-libc-dev-arm64-cross 必须显式装，
+          # 否则交叉 gcc 回落用宿主机 /usr/include，报 bits/wordsize.h 缺失
           sudo apt-get install -y -qq --no-install-recommends \
             build-essential gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross \
             bc bison flex file libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 curl xz-utils
           aarch64-linux-gnu-gcc -dumpversion
-          # 快速自检：能编一个静态 aarch64 hello 才算交叉环境可用
           echo 'int main(void){return 0;}' | aarch64-linux-gnu-gcc -static -x c - -o /tmp/cc_ok
           file /tmp/cc_ok
           bash tools/status.sh STEP1-apt OK
@@ -49,7 +50,7 @@ jobs:
       - name: S2 取内核源码
         run: |
           bash tools/status.sh STEP2-download 开始
-          VER=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/ | grep -oE 'linux-6\.6\.[0-9]+\.tar\.xz' | sort -V | tail -1)
+          VER=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/ | grep -oE 'linux-6\.[0-9]+\.[0-9]+\.tar\.xz' | sort -V | tail -1)
           echo "VER=$VER" >> $GITHUB_ENV
           curl -sSL -o "$VER" "https://cdn.kernel.org/pub/linux/kernel/v6.x/$VER"
           ls -la "$VER"
@@ -57,12 +58,11 @@ jobs:
           echo "KVER=$(make -s -C ksrc kernelversion)" >> $GITHUB_ENV
           bash tools/status.sh STEP2-download OK "$VER"
 
-      # 缓存编译产物：S5 之类下游失败时重跑不用再等 30～90 分钟重编
       - name: S2b 缓存 out
         uses: actions/cache@v4
         with:
           path: ksrc/out
-          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/probe.c') }}
+          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/**') }}
 
       - name: S3 配置
         working-directory: ksrc
@@ -71,13 +71,18 @@ jobs:
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out defconfig
           ./scripts/config --file out/.config \
             -e ARCH_QCOM -e SERIAL_QCOM_GENI -e SERIAL_QCOM_GENI_CONSOLE \
+            -e QCOM_RPMH -e QCOM_SMD_RPM -e QCOM_CLK_RPMH -e QCOM_RPMHPD \
+            -e PINCTRL_SM8250 -e REGULATOR_QCOM_RPMH \
             -e DRM -e DRM_MSM -e DRM_PANEL \
             -e FRAMEBUFFER_CONSOLE -e DRM_FBDEV_EMULATION -e FB_SIMPLE \
+            -e USB -e USB_GADGET -e USB_G_SERIAL -e USB_CONFIGFS -e USB_CONFIGFS_ACM \
+            -e USB_DWC3 -e USB_DWC3_QCOM \
+            -e PHY_QCOM_QMP -e PHY_QCOM_SNPS_FEMTO_V2 -e PHY_QCOM_QUSB2 \
             -e PSTORE -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG \
             -e DEVTMPFS -e DEVTMPFS_MOUNT -e CMDLINE_EXTEND -e BLK_DEV_INITRD -e RD_GZIP \
             -d MODULES -d MODULE_SIG -d DEBUG_INFO -d WERROR
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
-          grep -E 'CONFIG_(ARCH_QCOM|SERIAL_QCOM_GENI|DRM_MSM|PSTORE_RAM|DEVTMPFS|BLK_DEV_INITRD|MODULES)=' out/.config || true
+          for s in ARCH_QCOM USB_GADGET USB_G_SERIAL USB_DWC3 USB_DWC3_QCOM PHY_QCOM_SNPS_FEMTO_V2 PSTORE_RAM DEVTMPFS BLK_DEV_INITRD MODULES; do grep -E "^CONFIG_${s}=" out/.config || echo "CONFIG_${s}= (未生效)"; done
           bash ../tools/status.sh STEP3-config OK
 
       - name: S4 编 Image
