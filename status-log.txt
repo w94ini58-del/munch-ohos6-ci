@@ -92,3 +92,4 @@
 2026-12-21T21:03:19Z STEP4-build OK
 2026-12-21T21:03:20Z STEP5-pack 开始(编 init/probe-v7.c)
 2026-12-21T21:03:22Z STEP5-pack 开始(initramfs)
+2026-12-21T21:03:24Z STEP5-pack 开始(boot.img)
