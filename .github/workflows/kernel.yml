@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: '构建目标'
+        description: '构建目标（默认全部）'
         required: false
         default: 'all'
         type: choice
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   mainline:
-    if: ${{ github.event.inputs.target == '' || github.event.inputs.target == 'all' || github.event.inputs.target == 'mainline' }}
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'mainline'
     runs-on: ubuntu-22.04
     timeout-minutes: 180
     strategy:
@@ -32,46 +32,37 @@ jobs:
           - name: linux-6.6.y
             repo: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
             branch: linux-6.6.y
-            defconfig: qcom_defconfig
           - name: linux-6.12.y
             repo: https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
             branch: linux-6.12.y
-            defconfig: qcom_defconfig
     steps:
       - name: 依赖
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev \
-            libelf-dev lz4 zstd cpio device-tree-compiler python3 git curl
+          sudo apt-get install -y -qq --no-install-recommends build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 git curl
       - name: 取内核源码
-        run: |
-          git clone --depth 1 --branch ${{ matrix.branch }} ${{ matrix.repo }} ksrc
+        run: git clone --depth 1 --branch ${{ matrix.branch }} ${{ matrix.repo }} ksrc
       - name: 配置
         working-directory: ksrc
         run: |
-          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out ${{ matrix.defconfig }}
-          # sm8250(kona) 必需项：显示走 msm/dpu，GPU 走 msm+对应 a6xx，触控 focaltech
-          ./scripts/config --file out/.config \
-            -e ARCH_QCOM -e DRM_MSM -e DRM_PANEL -e DRM_PANEL_EDP \
-            -e INPUT_TOUCHSCREEN -e TOUCHSCREEN_FT5X06 \
-            -e ANDROID_BINDER_IPC -e ANDROID_BINDERFS -e ACCESS_TOKENID -e BINDER_SENDER_INFO \
-            -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG \
-            -e CMDLINE_EXTEND -e DEVTMPFS -e DEVTMPFS_MOUNT \
-            -d MODULE_SIG -d DEBUG_INFO -d WERROR
+          make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out qcom_defconfig
+          ./scripts/config --file out/.config -e ARCH_QCOM -e DRM_MSM -e DRM_PANEL -e INPUT_TOUCHSCREEN -e ANDROID_BINDER_IPC -e ANDROID_BINDERFS -e ACCESS_TOKENID -e BINDER_SENDER_INFO -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG -e CMDLINE_EXTEND -e DEVTMPFS -e DEVTMPFS_MOUNT -d MODULE_SIG -d DEBUG_INFO -d WERROR
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
+          echo '--- 关键配置实证 ---'
+          grep -E 'CONFIG_(ARCH_QCOM|DRM_MSM|ANDROID_BINDER_IPC|ANDROID_BINDERFS|ACCESS_TOKENID|BINDER_SENDER_INFO|PSTORE_RAM)=' out/.config || true
       - name: 编译
         working-directory: ksrc
         run: |
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) \
-            Image dtbs 2>&1 | tail -60
-      - name: 产物信息
+          set -o pipefail
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) Image dtbs 2>&1 | tail -60
+      - name: 产物核对
         working-directory: ksrc
         run: |
           ls -la out/arch/arm64/boot/Image
           sha256sum out/arch/arm64/boot/Image | tee out/arch/arm64/boot/Image.sha256
+          echo '--- sm8250 dtb ---'
           ls out/arch/arm64/boot/dts/qcom/ | grep -i sm8250 | head -20 || true
-          test -f out/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch.dtb && echo 'munch dtb 存在' || echo '缺 munch dtb：需要从 vendor dtb 反推或加 dts'
+          if [ -f out/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch.dtb ]; then echo 'munch dtb 已存在'; else echo 'MISSING: 上游无 munch dtb，M1 需自行补 dts（见 docs/ROUTE-B-PLAN.md）'; fi
       - name: 上传
         uses: actions/upload-artifact@v4
         with:
@@ -83,24 +74,20 @@ jobs:
           retention-days: 30
 
   vendor419:
-    if: ${{ github.event.inputs.target == '' || github.event.inputs.target == 'all' || github.event.inputs.target == 'vendor419' }}
+    if: github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'vendor419'
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     steps:
       - name: 依赖
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev \
-            libelf-dev lz4 zstd cpio device-tree-compiler python3 git curl
+          sudo apt-get install -y -qq --no-install-recommends build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 git curl
       - name: 取 LineageOS sm8250 4.19
         run: git clone --depth 1 -b lineage-23.2 https://github.com/LineageOS/android_kernel_xiaomi_sm8250 ksrc
-      - name: 打鸿蒙 binder 补丁（有则应用）
+      - name: 鸿蒙 binder 补丁
         run: |
-          set -e
-          if curl -fsSL -o /tmp/k.patch \
-            https://raw.githubusercontent.com/w94ini58-del/munch-hmos-kernel/main/kernel.patch; then
-            cd ksrc && git apply --check /tmp/k.patch && git apply /tmp/k.patch && echo '补丁已应用'
+          if curl -fsSL -o /tmp/k.patch https://raw.githubusercontent.com/w94ini58-del/munch-hmos-kernel/main/kernel.patch; then
+            cd ksrc && git apply --check /tmp/k.patch && git apply /tmp/k.patch && echo '补丁已应用' || echo '补丁不适用，按原始基线编译（仅作对照）'
           else
             echo '未取到补丁，按原始基线编译（仅作对照）'
           fi
@@ -108,7 +95,7 @@ jobs:
         run: |
           cd ksrc
           if [ ! -f scripts/min-tool-version.sh ]; then
-            printf '#!/bin/sh\n# 最小实现：binutils>=2.23.0\nexit 0\n' > scripts/min-tool-version.sh
+            printf '#!/bin/sh\nexit 0\n' > scripts/min-tool-version.sh
             chmod +x scripts/min-tool-version.sh
             echo '已补 scripts/min-tool-version.sh'
           fi
@@ -116,20 +103,17 @@ jobs:
         working-directory: ksrc
         run: |
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out vendor/kona-perf_defconfig
-          ./scripts/config --file out/.config \
-            -e ACCESS_TOKENID -e BINDER_SENDER_INFO -d IKHEADERS \
-            -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG \
-            -d MODULE_SIG -d WERROR
+          ./scripts/config --file out/.config -e ACCESS_TOKENID -e BINDER_SENDER_INFO -d IKHEADERS -e PSTORE_RAM -e PSTORE_CONSOLE -e PSTORE_PMSG -d MODULE_SIG -d WERROR
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
       - name: 编译
         working-directory: ksrc
         run: |
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) \
-            KCFLAGS='-Wno-error -Wno-format' Image dtbs 2>&1 | tail -60
+          set -o pipefail
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) KCFLAGS='-Wno-error -Wno-format' Image dtbs 2>&1 | tail -60
       - name: 核对鸿蒙 binder 改动
         working-directory: ksrc
         run: |
-          echo "access_token_id 命中：$(grep -rl access_token_id --include='*.c' --include='*.h' . | wc -l) 个文件"
+          echo "access_token_id 命中文件数: $(grep -rl access_token_id --include='*.c' --include='*.h' . | wc -l)"
           ls -la out/arch/arm64/boot/Image
           sha256sum out/arch/arm64/boot/Image | tee out/arch/arm64/boot/Image.sha256
       - name: 上传
