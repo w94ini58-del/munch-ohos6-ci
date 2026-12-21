@@ -1,106 +1,3 @@
-name: routeb-boot
-
-# M1c：mainline 6.6.x → arm64 Image → 探针 init(不带依赖任何控制台) → boot.img(header v3) → rolling release
-# 关键结论（2026-12-21 实测）：
-#   1) header v3 的 fastboot boot 是通的，内核确实被执行（探针 init 自己 sleep 420s 会让设备消失 7 分钟，基线 reboot→ADB=35s）
-#   2) v3 头的 cmdline 不被 ABL 使用，panic=/console= 全部无效 —— 判据必须放在 init 里
-#   3) ramdisk 必须用 cpio -o -H newc 官方打包，手搓 cpio 会被 ABL 报 Load Error
-#   4) gadget 控制台没起来；v8 管道探针实测 code=2 => /sys/class/block 都不存在 => 内核没有 block 设备
-#   5) 根因（从 user 的 boot-v56-final.img 解出 IKCONFIG 比对）：它是 4.19.325，带 SCSI_UFS_QCOM / DWC3_QCOM /
-#      DEVTMPFS_MOUNT / F2FS；我们 arm64 defconfig 没有 SCSI 和 UFS 栈 —— 所以看不到 userdata。本版补齐。
-#   6) C 线（2026-12-22 基于 v62 真机 DT 全属性）：厂商节点 compatible 与 mainline 全不一致，
-#      USB wrapper 是 qcom,dwc-usb3-msm、UFS PHY 是 qcom,ufs-phy-qmp-v4，且 usb-phy 双 phandle 会让 dwc3 永久 defer。
-#      S2a 调用 tools/patch-c-line.py（regex 定位、幂等、失败打 DIAG 并写 status.txt）。
-#   7) 2026-12-22 实证：S2 原写法会下到 6.18（目录里最高版本），而 6.18 的 dwc3-qcom 结构不同，
-#      补丁自然打不上。现锁死 6.6.x + 加两道版本断言。
-#   8) C1 实机结果：fastboot boot OKAY，但 120s 内 COM4 完全没有出现，adb/fastboot 也都不见设备 → USB 全黑。
-#      两个结构性原因（S2a2 的 D/E 组补丁专治）：
-#        a) 厂商 DT 的 hsphy 三路 supply 全指向未 probe 的 rpmh 容器 → femto PHY 永远 defer → dwc3 没 PHY；
-#        b) wrapper reg=<0xa600000 1M> 把 dwc3 core 的 <0xa600000 0xd93c> 包住，
-#           wrapper 先 request_mem_region → dwc3 core ioremap 同一段 EBUSY。
-
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - 'init/**'
-      - '.github/workflows/routeb-boot.yml'
-      # 不要放 tools/** —— 改脚本会触发重建，concurrency.cancel-in-progress 会
-      # 直接掉正在跑的编译（2026-12-21 实证）。
-
-permissions:
-  contents: write
-
-concurrency:
-  group: routeb-boot
-  cancel-in-progress: true
-
-env:
-  CMDLINE: "console=tty0 console=ttyGS0,115200n8 loglevel=8 ignore_loglevel panic=300 earlycon=qcom_geni,0x00a90000,115200"
-
-jobs:
-  build:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: S1 依赖
-        run: |
-          bash tools/status.sh STEP1-apt 开始
-          sudo apt-get update -qq
-          # libc6-dev-arm64-cross / linux-libc-dev-arm64-cross 必须显式装，
-          # 否则交叉 gcc 回落用宿主机 /usr/include，报 bits/wordsize.h 缺失
-          sudo apt-get install -y -qq --no-install-recommends \
-            build-essential gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross \
-            bc bison flex file libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 curl xz-utils
-          aarch64-linux-gnu-gcc -dumpversion
-          echo 'int main(void){return 0;}' | aarch64-linux-gnu-gcc -static -x c - -o /tmp/cc_ok
-          file /tmp/cc_ok
-          bash tools/status.sh STEP1-apt OK
-
-      - name: S2 取内核源码
-        run: |
-          bash tools/status.sh STEP2-download 开始
-          VER=$(curl -sL https://cdn.kernel.org/pub/linux/kernel/v6.x/ | grep -oE 'linux-6\.6\.[0-9]+\.tar\.xz' | sort -V | tail -1)
-          case "$VER" in linux-6.6.*) ;; *) echo "版本不对：$VER"; exit 1;; esac
-          echo "VER=$VER" >> $GITHUB_ENV
-          curl -sSL -o "$VER" "https://cdn.kernel.org/pub/linux/kernel/v6.x/$VER"
-          ls -la "$VER"
-          mkdir -p ksrc && tar -xf "$VER" -C ksrc --strip-components=1
-          KVER=$(make -s -C ksrc kernelversion)
-          case "$KVER" in 6.6.*) ;; *) echo "KVER 不是 6.6：$KVER"; exit 1;; esac
-          echo "KVER=$KVER" >> $GITHUB_ENV
-          bash tools/status.sh STEP2-download OK "$VER"
-
-      - name: S2a C线补丁（厂商 DT compatible / defer 容错 / UFS PHY）
-        working-directory: ksrc
-        run: |
-          set -o pipefail
-          bash ../tools/status.sh STEP2a-patch 开始
-          if ! python3 ../tools/patch-c-line.py . 2>&1 | tee ../s2a.log; then
-            bash ../tools/status.sh STEP2a-patch "失败 $(tail -c 700 ../s2a.log | tr '\n' '|')"
-            exit 1
-          fi
-          bash ../tools/status.sh STEP2a-patch OK
-
-      - name: S2a2 C线第二阶段（HS PHY 供电降级 + dwc3 寄存器映射冲突）
-        working-directory: ksrc
-        run: |
-          set -o pipefail
-          bash ../tools/status.sh STEP2a2-phy 开始
-          if ! python3 ../tools/patch-dephy.py . 2>&1 | tee ../s2a2.log; then
-            bash ../tools/status.sh STEP2a2-phy "失败 $(tail -c 700 ../s2a2.log | tr '\n' '|')"
-            exit 1
-          fi
-          bash ../tools/status.sh STEP2a2-phy OK
-
-      - name: S2b 缓存 out
-        uses: actions/cache@v4
-        with:
-          path: ksrc/out
-          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/**', 'tools/patch-c-line.py', 'tools/patch-dephy.py') }}
-
       - name: S3 配置
         working-directory: ksrc
         run: |
@@ -108,7 +5,8 @@ jobs:
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out defconfig
           ./scripts/config --file out/.config \
             -e ARCH_QCOM -e SERIAL_QCOM_GENI -e SERIAL_QCOM_GENI_CONSOLE \
-            -e QCOM_RPMH -e QCOM_SMD_RPM -e QCOM_CLK_RPMH -e QCOM_RPMHPD \
+            -e QCOM_RPMH -e QCOM_SMD_RPM -e QCOM_CLK_RPMH -e QCOM_CLK_SMD_RPM -e QCOM_RPMHPD \
+            -e COMMON_CLK_QCOM -e QCOM_GDSC -e SM_GCC_8250 -e SM_DISPCC_8250 -e SM_CAMCC_8250 \
             -e PINCTRL_SM8250 -e REGULATOR_QCOM_RPMH \
             -e DRM -e DRM_MSM -e DRM_PANEL \
             -e FRAMEBUFFER_CONSOLE -e DRM_FBDEV_EMULATION -e FB_SIMPLE \
@@ -125,63 +23,13 @@ jobs:
             -d MODULES -d MODULE_SIG -d DEBUG_INFO -d WERROR
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
           echo '=== 关键项自检（必须全部出现 =y）==='
-          for s in ARCH_QCOM USB_GADGET USB_DWC3 USB_DWC3_QCOM PHY_QCOM_SNPS_FEMTO_V2 PHY_QCOM_QMP_UFS SCSI SCSI_UFS_QCOM SCSI_UFSHCD_PLATFORM BLK_DEV_SD PSTORE_RAM F2FS_FS FS_ENCRYPTION QUOTA UNICODE EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD MODULES; do grep -E "^CONFIG_${s}=" out/.config || echo "CONFIG_${s}= (未生效)"; done
-          bash ../tools/status.sh STEP3-config OK
-
-      - name: S4 编 Image
-        working-directory: ksrc
-        run: |
-          bash ../tools/status.sh STEP4-build 开始
-          set -o pipefail
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out -j$(nproc) Image 2>&1 | tee build.log | tail -40
-          ls -la out/arch/arm64/boot/Image
-          bash ../tools/status.sh STEP4-build OK
-
-      - name: S5 探针 initramfs + boot.img
-        run: |
-          bash tools/pack.sh
-
-      - name: S6 发布 rolling release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: routeb-latest
-          prerelease: true
-          make_latest: "false"
-          body: |
-            自动构建 linux ${{ env.KVER }}
-            固定下载：/releases/download/latest/boot-munch.img
-          files: |
-            boot-munch.img
-            boot-munch.sha256
-
-      - name: S7 artifact（失败也传）
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: routeb-boot
-          path: |
-            boot-munch.img
-            boot-munch.sha256
-            s5.log
-            s2a.log
-            s2a2.log
-            ksrc/build.log
-            status.txt
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: S8 状态=完成
-        if: success()
-        run: |
-          SHA=$(sha256sum boot-munch.img | cut -d' ' -f1)
-          SIZE=$(stat -c%s boot-munch.img)
-          URL="https://github.com/${{ github.repository }}/releases/download/latest/boot-munch.img"
-          bash tools/status.sh LATEST "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=$URL"
-          bash tools/status.sh OK "linux=${{ env.KVER }} size=$SIZE sha256=$SHA url=$URL"
-
-      - name: S9 状态=失败
-        if: failure()
-        run: |
-          TAIL=$( (tail -c 600 s2a2.log 2>/dev/null || tail -c 600 s5.log 2>/dev/null || tail -c 600 s2a.log 2>/dev/null || tail -40 ksrc/build.log 2>/dev/null || echo '无日志') | tr '\n' '|')
-          bash tools/status.sh FAILED "run=${{ github.run_id }} tail=$TAIL"
+          MISS=0
+          for s in ARCH_QCOM USB_GADGET USB_DWC3 USB_DWC3_QCOM PHY_QCOM_SNPS_FEMTO_V2 PHY_QCOM_QMP_UFS SCSI SCSI_UFS_QCOM SCSI_UFSHCD_PLATFORM BLK_DEV_SD PSTORE_RAM F2FS_FS EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD SM_GCC_8250 QCOM_GDSC QCOM_CLK_RPMH; do
+            if grep -qE "^CONFIG_${s}=" out/.config; then echo "OK  ${s}"; else echo "MISS ${s}"; MISS=$((MISS+1)); fi
+          done
+          # C3 关键断言：USB 控制器所需的 gcc 时钟控制器必须在，否则 dwc3-qcom 的 of_clk_get 必失败
+          if ! grep -q '^CONFIG_SM_GCC_8250=' out/.config; then
+            bash ../tools/status.sh STEP3-config "失败 CONFIG_SM_GCC_8250 未生效（dwc3 时钟拿不到）"
+            exit 1
+          fi
+          bash ../tools/status.sh STEP3-config OK "miss=$MISS"
