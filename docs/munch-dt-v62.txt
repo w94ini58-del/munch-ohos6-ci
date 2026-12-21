@@ -1,0 +1,89 @@
+C 线补丁依据：Redmi K40S (munch / SM8250 / kona) 厂商 DT 全属性
+来源：v62 探针镜像（A 线 4.19 内核 + 诊断 init）真机串口抓包，2026-12-22 00:01
+抓包文件：C:\Users\Admin\munch-flash\night-1-000146.log
+结论提示：这份 dump 是 mainline 6.6 上「USB 串口能不能说话」的全部输入，改前先看这里。
+
+======== /soc/ssusb@a600000 ========
+compatible = qcom,dwc-usb3-msm          <-- 不是 qcom,dwc3，mainline 默认表里没有
+clock-names = core_clk iface_clk bus_aggr_clk utmi_clk sleep_clk xo
+clocks = <0x15 0xb6> <0x15 0x0f> <0x15 0x08> <0x15 0xb8> <0x15 0xbb> <0x15 0xc7>
+reset-names = core_reset
+resets = <0x15 0x22>
+reg-names = core_base
+reg = <0xa600000 0x100000>
+interrupt-names = dp_hs_phy_irq pwr_event_irq ss_phy_irq dm_hs_phy_irq
+dpdm-supply = <0x185>
+USB3_GDSC-supply = <0x184>
+extcon = <0x667 0x3b5>
+qcom,core-clk-rate = 0xbebc200
+qcom,core-clk-rate-hs = 0x3f940ab
+qcom,msm-bus,name = usb0
+qcom,num-gsi-evt-buffs = 3
+qcom,gsi-reg-offset = 0xfc 0x110 0x120 0x130 0x144 0x1a4
+qcom,iommu-dma = atomic
+qcom,iommu-dma-addr-pool = <0x90000000 0x60000000>
+phandle = 0x501
+
+======== /soc/ssusb@a600000/dwc3@a600000 ========
+compatible = snps,dwc3                  <-- 这个 mainline 认
+reg = <0xa600000 0xd93c>
+interrupts = <0 0x85 4>
+usb-phy = <0x185 0x502>                 <-- 双 phandle（HS phy + 第二个），mainline 走 devm_usb_get_phy_by_phandle("usb-phy",0/1)
+dr_mode = drd
+maximum-speed = high-speed
+snps,hird-threshold = 0x10
+usb-core-id = 0
+
+======== /soc/hsphy@88e3000 ========
+compatible = qcom,usb-hsphy-snps-femto   <-- mainline 表里只有 qcom,usb-snps-femto-v2-phy 等，没有这个
+reg = <0x88e3000 0x110 0x88e2000 0x4>    <-- 两段：hsusb_phy_base + eud_enable_reg
+reg-names = hsusb_phy_base eud_enable_reg
+clock-names = ref_clk_src                <-- mainline 找的是 "ref"
+clocks = <0x14 0>
+reset-names = phy_reset
+resets = <0x15 0x1b>
+vdd-supply = <0x7f>
+vdda18-supply = <0x187>
+vdda33-supply = <0x188>                  <-- mainline femto 要的是 vdda-pll / vdda-phy 等命名
+qcom,vdd-voltage-level = <0xd6d80 0xd6d80>
+qcom,param-override-seq = 0xe7 0x6c 0xc9 0x70 0x21 0x74
+qcom,global-param-override-seq = 0xe5 0x6c 0x79 0x70 0x21 0x74
+phandle = 0x185
+
+======== /soc/ssphy@88e8000 ========
+compatible = qcom,usb-ssphy-qmp-dp-combo
+status = disabled                        <-- 本机 USB3/DP combo 是关的，只走 USB2
+reg = <0x88e8000 0x3000>
+clock-names = aux_clk pipe_clk pipe_clk_mux pipe_clk_ext_src ref_clk_src com_aux_clk
+reset-names = global_phy_reset phy_reset
+phandle = 0x186
+（含完整 qcom,qmp-phy-init-seq / qcom,qmp-phy-reg-offset，需要 USB3 时再抄）
+
+======== /soc/ufshc@1d84000 ========
+compatible = qcom,ufshc                  <-- mainline 认
+status = ok
+reg = <0x1d84000 0x3000 0x1d90000 0x8000>   <-- ufs_mem + ufs_ice
+reg-names = ufs_mem ufs_ice
+clock-names = core_clk bus_aggr_clk iface_clk core_clk_unipro core_clk_ice ref_clk tx_lane0_sync_clk rx_lane0_sync_clk rx_lane1_sync_clk
+reset-names = core_reset
+resets = <0x15 0x21>
+phy-names = ufsphy
+lanes-per-direction = 2
+vcc-supply / vccq-supply / vccq2-supply / vdd-hba-supply / vddp-ref-clk-supply 均存在
+phandle = 0x387
+
+======== /soc/ufsphy_mem@1d87000 ========
+compatible = qcom,ufs-phy-qmp-v4      <-- mainline phy-qcom-qmp-ufs.c 表里没有（只有 qcom,sm8250-qmp-ufs-phy 一类）
+reg-names = phy_mem ufs_ice
+clock-names = ref_clk_src ref_aux_clk
+clocks = <0x14 0> <0x15 0xad>
+lanes-per-direction = 2
+
+======== 三条结构性结论（比单个字符串更重要）========
+1) 供电链不匹配：厂商 DT 用一个 qcom,rpmh-regulator 容器挂全部 PMIC，mainline 要求每个 PMIC
+   一个 qcom,pmXXXX-rpmh-regulators 节点。所以 PHY 驱动里 devm_regulator_bulk_get 永远拿不到
+   vdd/vdda18/vdda33 -> PHY 驱动必然 probe 失败。想让 PHY 真正起来必须重写供电节点，不是加一行 compatible。
+2) 所以 C 线的实际策略是「不依赖 PHY 驱动」：fastboot 阶段 ABL 已经把 USB2 PHY 初始化好了，
+   只要 dwc3 core 不因为 phy defer 而卡死（见 tools/patch-c-line.py 的 B 组），dwc3 就有机会注册 UDC。
+3) pstore 兜底作废：厂商 DT 没有 ramoops 节点（cmdline 里的 ramoops_memreserve 无节点不生效），
+   v61/v62 读回都是 0 条目。串口是唯一观测通道 —— 这也是必须死磕 dwc3 的原因。
