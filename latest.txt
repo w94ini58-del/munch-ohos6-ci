@@ -1,10 +1,3 @@
-linux=6.6.x (CI 锁定 6.6.x，已打 C 线三组厂商 DT 补丁)
-built_at=2026-12-21T16:46:36Z
-size=75481088
-sha256=546f94df3152b5ee1f4b863826c3bb4cbf1ebb0420becc5ac603bafacff12ffa
-url=https://github.com/w94ini58-del/munch-ohos6-ci/releases/download/latest/boot-munch.img
-cdn=https://aka.doubaocdn.com/s/N8CCVNQo3D
-patches=tools/patch-c-line.py: A=qcom,dwc-usb3-msm匹配 | B=dwc3接受-EPROBE_DEFER | C=qcom,ufs-phy-qmp-v4
-init=init/probe-v5.c (c-init: gadget串口 + 事实清单 + kmsg回放)
-preflight=PASS (0 FAIL, lane=C)
-note=等上机验证：dwc3 在不依赖 PHY 驱动的情况下能否注册 UDC
+LATEST
+2026-12-21T17:15:45Z
+linux=6.6.166 size=75481088 sha256=ceae29da4e88f263e1f18d7c575a72f140003d86301d5bd9600e7cd8d18981fb url=https://github.com/w94ini58-del/munch-ohos6-ci/releases/download/latest/boot-munch.img
