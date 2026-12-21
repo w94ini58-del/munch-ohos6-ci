@@ -13,6 +13,11 @@ name: routeb-boot
 #      S2a 调用 tools/patch-c-line.py（regex 定位、幂等、失败打 DIAG 并写 status.txt）。
 #   7) 2026-12-22 实证：S2 原写法会下到 6.18（目录里最高版本），而 6.18 的 dwc3-qcom 结构不同，
 #      补丁自然打不上。现锁死 6.6.x + 加两道版本断言。
+#   8) C1 实机结果：fastboot boot OKAY，但 120s 内 COM4 完全没有出现，adb/fastboot 也都不见设备 → USB 全黑。
+#      两个结构性原因（S2a2 的 D/E 组补丁专治）：
+#        a) 厂商 DT 的 hsphy 三路 supply 全指向未 probe 的 rpmh 容器 → femto PHY 永远 defer → dwc3 没 PHY；
+#        b) wrapper reg=<0xa600000 1M> 把 dwc3 core 的 <0xa600000 0xd93c> 包住，
+#           wrapper 先 request_mem_region → dwc3 core ioremap 同一段 EBUSY。
 
 on:
   workflow_dispatch:
@@ -79,11 +84,22 @@ jobs:
           fi
           bash ../tools/status.sh STEP2a-patch OK
 
+      - name: S2a2 C线第二阶段（HS PHY 供电降级 + dwc3 寄存器映射冲突）
+        working-directory: ksrc
+        run: |
+          set -o pipefail
+          bash ../tools/status.sh STEP2a2-phy 开始
+          if ! python3 ../tools/patch-dephy.py . 2>&1 | tee ../s2a2.log; then
+            bash ../tools/status.sh STEP2a2-phy "失败 $(tail -c 700 ../s2a2.log | tr '\n' '|')"
+            exit 1
+          fi
+          bash ../tools/status.sh STEP2a2-phy OK
+
       - name: S2b 缓存 out
         uses: actions/cache@v4
         with:
           path: ksrc/out
-          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/**') }}
+          key: kbuild-${{ env.VER }}-${{ hashFiles('.github/workflows/routeb-boot.yml', 'init/**', 'tools/patch-c-line.py', 'tools/patch-dephy.py') }}
 
       - name: S3 配置
         working-directory: ksrc
@@ -109,7 +125,7 @@ jobs:
             -d MODULES -d MODULE_SIG -d DEBUG_INFO -d WERROR
           make -s ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- O=out olddefconfig
           echo '=== 关键项自检（必须全部出现 =y）==='
-          for s in ARCH_QCOM USB_GADGET USB_DWC3 USB_DWC3_QCOM PHY_QCOM_QMP_UFS SCSI SCSI_UFS_QCOM SCSI_UFSHCD_PLATFORM BLK_DEV_SD PSTORE_RAM F2FS_FS FS_ENCRYPTION QUOTA UNICODE EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD MODULES; do grep -E "^CONFIG_${s}=" out/.config || echo "CONFIG_${s}= (未生效)"; done
+          for s in ARCH_QCOM USB_GADGET USB_DWC3 USB_DWC3_QCOM PHY_QCOM_SNPS_FEMTO_V2 PHY_QCOM_QMP_UFS SCSI SCSI_UFS_QCOM SCSI_UFSHCD_PLATFORM BLK_DEV_SD PSTORE_RAM F2FS_FS FS_ENCRYPTION QUOTA UNICODE EXT4_FS DEVTMPFS DEVTMPFS_MOUNT BLK_DEV_INITRD MODULES; do grep -E "^CONFIG_${s}=" out/.config || echo "CONFIG_${s}= (未生效)"; done
           bash ../tools/status.sh STEP3-config OK
 
       - name: S4 编 Image
@@ -149,6 +165,7 @@ jobs:
             boot-munch.sha256
             s5.log
             s2a.log
+            s2a2.log
             ksrc/build.log
             status.txt
           if-no-files-found: warn
@@ -166,5 +183,5 @@ jobs:
       - name: S9 状态=失败
         if: failure()
         run: |
-          TAIL=$( (tail -c 600 s5.log 2>/dev/null || tail -c 600 s2a.log 2>/dev/null || tail -40 ksrc/build.log 2>/dev/null || echo '无日志') | tr '\n' '|')
+          TAIL=$( (tail -c 600 s2a2.log 2>/dev/null || tail -c 600 s5.log 2>/dev/null || tail -c 600 s2a.log 2>/dev/null || tail -40 ksrc/build.log 2>/dev/null || echo '无日志') | tr '\n' '|')
           bash tools/status.sh FAILED "run=${{ github.run_id }} tail=$TAIL"
