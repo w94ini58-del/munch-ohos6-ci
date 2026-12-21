@@ -2,7 +2,6 @@ name: routeb-boot
 
 # M1：mainline 6.6.x → arm64 Image → 静态探针 init → initramfs → boot.img(header v3) → rolling release
 # 注：Linux 6.4 已删除 arch/arm64/configs/qcom_defconfig，固用 arm64 defconfig + scripts/config 精简。
-# 每一步都回写 status.txt，失败时能直接看出死在哪一步。
 
 on:
   workflow_dispatch:
@@ -11,7 +10,7 @@ on:
       - 'init/**'
       - '.github/workflows/routeb-boot.yml'
       # 不要放 tools/** —— 改脚本会触发重建，concurrency.cancel-in-progress 会
-      # 直接掉正在跑的编译（2026-12-21 实证：一次 tools 推送让 6.6 编译白跑）。
+      # 直接掉正在跑的编译（2026-12-21 实证）。
 
 permissions:
   contents: write
@@ -34,10 +33,17 @@ jobs:
         run: |
           bash tools/status.sh STEP1-apt 开始
           sudo apt-get update -qq
+          # libc6-dev-arm64-cross / linux-libc-dev-arm64-cross 必须显式装：
+          # 缺了的话交叉 gcc 会回落去用宿主机的 /usr/include，直接报
+          #   features-time64.h: bits/wordsize.h: No such file or directory
+          # （2026-12-21 就是这么挂的）
           sudo apt-get install -y -qq --no-install-recommends \
-            build-essential gcc-aarch64-linux-gnu bc bison flex file \
-            libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 curl xz-utils
+            build-essential gcc-aarch64-linux-gnu libc6-dev-arm64-cross linux-libc-dev-arm64-cross \
+            bc bison flex file libssl-dev libelf-dev lz4 zstd cpio device-tree-compiler python3 curl xz-utils
           aarch64-linux-gnu-gcc -dumpversion
+          # 快速自检：能编一个静态 aarch64 hello 才算交叉环境可用
+          echo 'int main(void){return 0;}' | aarch64-linux-gnu-gcc -static -x c - -o /tmp/cc_ok
+          file /tmp/cc_ok
           bash tools/status.sh STEP1-apt OK
 
       - name: S2 取内核源码
@@ -51,7 +57,7 @@ jobs:
           echo "KVER=$(make -s -C ksrc kernelversion)" >> $GITHUB_ENV
           bash tools/status.sh STEP2-download OK "$VER"
 
-      # 缓存编译产物：S5 之类下游失败时重跑不用再等 30～90 分钟重编（2026-12-21 首次踩）
+      # 缓存编译产物：S5 之类下游失败时重跑不用再等 30～90 分钟重编
       - name: S2b 缓存 out
         uses: actions/cache@v4
         with:
