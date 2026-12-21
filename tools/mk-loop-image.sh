@@ -23,5 +23,13 @@ if [ "$SIZE" -gt "$LIMIT" ]; then
   echo "超限：上限 $LIMIT 字节 (2.47 GiB)，需裁剪用户态或提高压缩"
   exit 1
 fi
-$FSCK --extract=/dev/null "$OUT" >/dev/null 2>&1 && echo 'fsck 通过' || echo 'fsck 报错，需人工看'
+
+# 校验：直接跑 fsck（2026-12-21 实测：--extract=/dev/null 不是合法用法，会误报失败）
+if $FSCK "$OUT" > /dev/null 2>&1; then
+  echo 'fsck 通过'
+else
+  echo 'fsck 报错，需人工看'
+  $FSCK "$OUT" 2>&1 | tail -10
+  exit 1
+fi
 sha256sum "$OUT"
