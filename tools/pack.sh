@@ -1,13 +1,13 @@
 #!/bin/bash
-# S5：编静态探针 probe-v7 → initramfs → boot.img(header v3)
-# probe-v7 = v5 + 时间编码通道（串口不通时用重启延时把 USB 链卡点和 kmsg 关键词报回来）。
+# S5：编静态探针 probe-v8 → initramfs → boot.img(header v3)
+# probe-v8 = v5 + 细分诊断码（串口不通时用重启延时把 dwc3 具体失败短语/errno 报回来）。
 set -o pipefail
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT" || exit 1
 LOG=s5.log
 : > "$LOG"
 
-INIT_SRC=${INIT_SRC:-init/probe-v7.c}
+INIT_SRC=${INIT_SRC:-init/probe-v8.c}
 
 dump_status() {
   TAIL=$(tail -c 900 "$LOG" 2>/dev/null | tr '\n' '|')
