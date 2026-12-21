@@ -15,3 +15,4 @@
 2026-12-21T18:47:55Z STEP5-pack 开始(编 init/probe-v5.c)
 2026-12-21T18:47:57Z STEP5-pack 开始(initramfs)
 2026-12-21T18:47:58Z STEP5-pack 开始(boot.img)
+2026-12-21T18:48:00Z STEP5-pack OK
