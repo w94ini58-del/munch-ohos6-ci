@@ -26,8 +26,19 @@ PaeoniaOS 不是独立 OS：OH 运行时跑在 Android 容器内，由仍在运�
 - 路线 3（CPU 软件渲染 + 已通的 DRM scan-out）：喂 CPU 合成帧可显示静态/动画 UI，
   无硬件加速。
 
+## 完整离线重建包（2026-12-22）
+- `munch-ohos-complete-20261222.tar.gz` 228M（238,332,143 B，1600 文件）：
+  源码 + devlibs 60 .so + rd-probe 根盘 + kernel.bin + 工具链 deb 缓存 55 个 +
+  内核 uapi 头 + paeonia-core 上游 + boot-v56.img 保底回退 + 预编译探针/桥接库 + RESTORE.md。
+- CDN `https://aka.doubaocdn.com/s/5GvCkYC3PH`
+  sha256 `678c742e276ed1af79d122f0050a52a3a7ff4cafb125526771ac34e3567416fb`
+  校验包 `https://aka.doubaocdn.com/s/dkaUzbo3Rm`
+- 未入包（可重建）：`toolchain/root`、`usr`、`qemu`、`py`——首次运行由
+  `toolchain/setup-env.sh` 从 `deb/` 离线 `dpkg-deb -x` 解包；旧内核实验产物与本轮无关。
+- 恢复步骤与目录映射见包内 `RESTORE.md`；纯源码快照见下节。
+
 ## 源码快照（2026-12-22）
-- 完整源码快照（49 文件，含 munch 定制 .c/.h、覆盖头、脚本、清单、重建说明 REBUILD.md）：
+- 完整源码快照（41 文件，含 munch 定制 .c/.h、覆盖头、脚本、清单、重建说明 REBUILD.md）：
   CDN `https://aka.doubaocdn.com/s/uf14CYYl9h`
   sha256 `f3d6018df8e7c63ac24ff496f975440f2ea2a7b81c51852b0cef7ce4a9751bf5`
   校验包 `https://aka.doubaocdn.com/s/JcBX23X158`
