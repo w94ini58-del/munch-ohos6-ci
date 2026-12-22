@@ -10,7 +10,7 @@ Redmi K40S / munch（SM8250-AC / 骁龙 870 / Adreno 650）板级配置位。参
 
 ## 目录与产物
 
-- `profiles/xiaomi/munch/device.yaml` —— 声明式设备配方（builder schema 校验，TBD 字段待在线回填）
+- `profiles/xiaomi/munch/device.yaml` —— 声明式设备配方（builder schema 校验通过；本轮在线事实已回填，剩余 TBD 见 HARDWARE.md §6）
 - `profiles/xiaomi/munch/HARDWARE.md` —— 硬件矩阵：平台/内核能力/GPU/显示/外设/分区素材，标注实测 vs TBD
 - `profiles/xiaomi/munch/fs/munch_sidecar_fs.sh` —— sidecar EROFS 暂存吸收、挂载（直挂→loop 回退）、
   FUSE passthrough 探测（不可用回退 MS_BIND/普通 fuse）；`--dry-run` / `--self-test` 离线自测
@@ -32,11 +32,13 @@ Redmi K40S / munch（SM8250-AC / 骁龙 870 / Adreno 650）板级配置位。参
 | 容器形态 | 放弃 PID1 隔离容器，走 dijun sidecar：共享宿主 PID/USER，仅 NEWNS + cgroup2 冻结 |
 | 存储 | ION `/dev/ion`（10,61），无 `/dev/dma_heap`；FUSE passthrough 节点缺失；EROFS loop 可挂 |
 | 上屏 | drm8 KMS 链路 PASS（ION/PRIME/ADDFB2/SETCRTC/PAGE_FLIP/WAIT_VBLANK） |
+| 显示 | 1080×2400，dpi 440（2.75），60/90/120Hz 默认 120，顶部居中挖孔 80px，圆角 106px |
+| 外设 | NFC NXP NQ I2C；指纹 goodix；WiFi `wlan0`/`p2p0` 驱动 cnss_pci；modem qcrild + IPA/rmnet；音频 ADSP；23 个 V4L2 subdev |
+| 分区 | bootchain/只读保护分区已按 by-name 实测回填 device.yaml `safety`；不重格式化宿主 /data |
 
-## 待在线采集（阶段 1 回填 device.yaml / HARDWARE.md §4）
+## 剩余 TBD（HARDWARE.md §6）
 
-- CPU 频率、display modes/刷新率/DPI；uinput/USB/modem/相机/音频/WiFi/BT/NFC/指纹/传感器节点与守护进程
-- 分区表（`/dev/block/by-name`）与只读保护分区；充电旁路百分比
+- WiFi 芯片型号/固件名；相机 ISP 私有节点名；`/dev/qseecom` 与 binderfs 节点 SELinux 类型
 - 本机 A17 bionic `libc.so` 属性区 ABI 复核（不套 OS4.0.5.0 常量）
 
 ## 复编译
