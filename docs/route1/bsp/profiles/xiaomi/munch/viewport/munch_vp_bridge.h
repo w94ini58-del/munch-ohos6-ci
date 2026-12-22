@@ -31,6 +31,7 @@ typedef enum {
 typedef struct {
     vp_slot_state_t state;
     int             dmabuf_fd;
+    int             fence_fd;      /* acquire fence，等待/导入后关闭；-1 无 */
     uint32_t        width;
     uint32_t        height;
     uint32_t        stride;
@@ -73,8 +74,8 @@ bool vp_validate_frame(const munch_vp_wire_msg_t *msg, char *err, size_t errsz);
 int vp_alloc_slot(vp_bridge_t *br);
 
 /* 入队：校验通过后占用 slot；槽位若仍是 QUEUED（旧帧未上屏）按丢旧帧策略替换。
- * 返回 0 成功；-1 参数/校验失败；-2 无空闲槽位。 */
-int vp_queue_frame(vp_bridge_t *br, const munch_vp_wire_msg_t *msg, int dmabuf_fd);
+ * fence_fd 为 acquire fence（-1 表示无）；返回 0 成功；-1 参数/校验失败；-2 无空闲槽位。 */
+int vp_queue_frame(vp_bridge_t *br, const munch_vp_wire_msg_t *msg, int dmabuf_fd, int fence_fd);
 
 /* 标记上屏成功（present 线程调用）：转 PRESENTED、计数、发布 VSync 相位 */
 int vp_mark_presented(vp_bridge_t *br, uint32_t slot_id);
