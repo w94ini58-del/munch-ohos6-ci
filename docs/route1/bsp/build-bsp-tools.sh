@@ -6,6 +6,7 @@
 #   probe-priv          真机 root 下特权/命名空间/能力探针（静态 aarch64）
 #   munch_vp_selftest   视口桥协议/状态机自测（静态 aarch64）
 #   munch_viewport_napi 消费侧 napi 骨架 host-test 路径（静态 aarch64，不引用 OH NDK）
+#   libmunch_viewport.z.so 消费侧 OH .so（NDK 链接；仅 NDK 在位时产出，闭包审计 0 泄漏）
 #
 # 用法：
 #   bash build-bsp-tools.sh          # 增量
@@ -24,7 +25,7 @@ STRIP=aarch64-linux-gnu-strip
 CFLAGS="-static -O2 -Wall -Wextra -D_GNU_SOURCE -std=c11"
 
 mkdir -p "$TOOLS" "$LOG"
-[ "${1:-}" = "--clean" ] && rm -f "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi"
+[ "${1:-}" = "--clean" ] && rm -f "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/libmunch_viewport.z.so"
 
 echo "[1/7] 编译 munch_sidecar_init"
 $GCC $CFLAGS -o "$TOOLS/munch_sidecar_init" "$TOOLS/munch_sidecar_init.c"
@@ -64,7 +65,22 @@ grep -q '"selftest":"PASS"' "$LOG/host-bridge-selftest.out" || { echo "致命：
 "$QEMU" "$TOOLS/munch_viewport_napi" --selftest | tee "$LOG/napi-selftest.out"
 grep -q '"selftest":"PASS"' "$LOG/napi-selftest.out" || { echo "致命：napi 骨架 selftest 未 PASS"; exit 1; }
 
-echo "[7/7] 产物校验"
+echo "[7/7] OH NDK 链接闭包审计（NDK 在位才跑；缺失则 skip）"
+OH_CLANG="$B/ohos-sdk-6.0/native/llvm/bin/aarch64-unknown-linux-ohos-clang"
+OH_SYS="$B/ohos-sdk-6.0/native/sysroot"
+OH_LIB="$OH_SYS/usr/lib/aarch64-linux-ohos"
+if [ -x "$OH_CLANG" ] && [ -d "$OH_LIB" ]; then
+  "$OH_CLANG" --sysroot "$OH_SYS" -I"$VP" -D__OHOS__ -fPIC -c "$TOOLS/munch_viewport_napi.c" \
+      -o "$LOG/oh-napi.o"
+  "$OH_CLANG" --sysroot "$OH_SYS" -shared -fPIC -o "$TOOLS/libmunch_viewport.z.so" \
+      "$LOG/oh-napi.o" "$OH_LIB/libace_napi.z.so" "$OH_LIB/libace_ndk.z.so" "$OH_LIB/libnative_window.so"
+  rm -f "$LOG/oh-napi.o"
+  python3 "$TOOLS/check_oh_closure.py" "$TOOLS/libmunch_viewport.z.so"
+else
+  echo "  [skip] OH NDK 不在持久卷，跳过 OH .so 链接与闭包审计"
+fi
+
+echo "[8/8] 产物校验"
 file "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi"
 ls -l "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi"
 echo "OK: BSP 工具离线构建完成"
