@@ -1,0 +1,199 @@
+{
+  "_comment": "munch R1 sidecar 设备节点桥接清单（离线编制，事实来自 HARDWARE.md §3.1/§4 真机实测）。R1 不做 BPF_CGROUP_DEVICE 白名单（CONFIG_CGROUP_DEVICE 未置）：节点通路靠 bind-mount 后权限位 + SELinux 上下文控制。tier 含义：host_bridge=宿主视口桥直接持有；sidecar_core=sidecar 运行时核心需要；sidecar_periph=外设/相机/TEE，首期可后置。major/minor 为实测值，新机批次复核。",
+  "tiers": {
+    "host_bridge": "宿主视口桥域打开/操作；不随 sidecar 根盘带入",
+    "sidecar_core": "sidecar 引导与 IPC/存储桥接必需",
+    "sidecar_periph": "外设/相机/TEE，首期不接入 OH 时不桥接"
+  },
+  "nodes": [
+    {
+      "path": "/dev/ion",
+      "major": 10, "minor": 61,
+      "mode": "0664", "owner": "system", "group": "system",
+      "selinux": "ion_device",
+      "tier": "host_bridge",
+      "purpose": "帧 dma-buf 分配（本机无 /dev/dma_heap，沿用已验证 ION/PRIME 通路）",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/kgsl-3d0",
+      "major": 503, "minor": 0,
+      "mode": "0666", "owner": "system", "group": "system",
+      "selinux": "gpu_device",
+      "tier": "host_bridge",
+      "purpose": "Adreno 650 GPU；由宿主持有 GL/EGL/gralloc，sidecar 不直开（裸 PID1 直开 ETIMEDOUT 死路结论不变）",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/dri/card0",
+      "major": 226, "minor": 0,
+      "mode": "0666", "owner": "root", "group": "graphics",
+      "selinux": "graphics_device",
+      "tier": "host_bridge",
+      "purpose": "KMS scan-out：SETCRTC/ADDFB2/PAGE_FLIP/WAIT_VBLANK（drm8 真机 PASS）",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/dri/renderD128",
+      "major": 226, "minor": 128,
+      "mode": "0666", "owner": "root", "group": "graphics",
+      "selinux": "graphics_device",
+      "tier": "host_bridge",
+      "purpose": "GPU render 节点；宿主域按需使用",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/uinput",
+      "major": 10, "minor": 223,
+      "mode": "0660", "owner": "uhid", "group": "uhid",
+      "selinux": "uhid_device",
+      "tier": "host_bridge",
+      "purpose": "触摸回灌虚拟输入设备（视口桥 touch reader 注入 ABS_MT 序列）",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/fuse",
+      "major": 10, "minor": 229,
+      "mode": "0600", "owner": "root", "group": "root",
+      "selinux": "fuse_device",
+      "tier": "sidecar_core",
+      "purpose": "存储桥普通 fuse 直通；参数缺失，回退 MS_BIND 层叠",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/binderfs/binder",
+      "major": 484, "minor": 1,
+      "mode": "0666", "owner": "root", "group": "root",
+      "selinux": "binder_device",
+      "tier": "sidecar_core",
+      "purpose": "系统实例 binder；私有 binderfs 实例节点 484,4–7 见下",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/binderfs/hwbinder",
+      "major": 484, "minor": 2,
+      "mode": "0666", "owner": "root", "group": "root",
+      "selinux": "hwbinder_device",
+      "tier": "sidecar_core",
+      "purpose": "HAL binder 直通",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/binderfs/vndbinder",
+      "major": 484, "minor": 3,
+      "mode": "0666", "owner": "root", "group": "root",
+      "selinux": "vndbinder_device",
+      "tier": "sidecar_core",
+      "purpose": "vendor binder 直通",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/binderfs/private/binder",
+      "major": 484, "minor": 5,
+      "mode": "0600", "owner": "root", "group": "root",
+      "selinux": "binder_device",
+      "tier": "sidecar_core",
+      "purpose": "私有 binderfs 实例（mount binder -t binder 自动创建）；非 root 访问需 init 阶段 chmod 0666",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/binderfs/private/hwbinder",
+      "major": 484, "minor": 6,
+      "mode": "0600", "owner": "root", "group": "root",
+      "selinux": "hwbinder_device",
+      "tier": "sidecar_core",
+      "purpose": "私有实例 hwbinder",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/binderfs/private/vndbinder",
+      "major": 484, "minor": 7,
+      "mode": "0600", "owner": "root", "group": "root",
+      "selinux": "vndbinder_device",
+      "tier": "sidecar_core",
+      "purpose": "私有实例 vndbinder",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/qseecom",
+      "major": 501, "minor": 0,
+      "mode": "0660", "owner": "system", "group": "drmrpc",
+      "selinux": "tee_device",
+      "tier": "sidecar_periph",
+      "purpose": "TEE/keymaster 通信；首期后置",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/qsee_ipc_irq_spss",
+      "major": 509, "minor": 0,
+      "mode": "0660", "owner": "root", "group": "root",
+      "selinux": "vendor_qsee_ipc_irq_spss_device",
+      "tier": "sidecar_periph",
+      "purpose": "QSEE IPC 中断伴生节点",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/sp_keymaster_ssr",
+      "major": 234, "minor": 3,
+      "mode": "0660", "owner": "root", "group": "root",
+      "selinux": "vendor_sp_keymaster_ssr_device",
+      "tier": "sidecar_periph",
+      "purpose": "keymaster SSR 伴生节点",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/goodix_fp",
+      "major": null, "minor": null,
+      "mode": "0660", "owner": "root", "group": "root",
+      "selinux": "fingerprint_device",
+      "tier": "sidecar_periph",
+      "purpose": "屏下 goodix 指纹；首期不接入 OH",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/nq-nci",
+      "major": null, "minor": null,
+      "mode": "0660", "owner": "root", "group": "root",
+      "selinux": "nfc_device",
+      "tier": "sidecar_periph",
+      "purpose": "NXP NQ NFC（I2C）；首期后置",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/sensors",
+      "major": null, "minor": null,
+      "mode": "0660", "owner": "root", "group": "root",
+      "selinux": "sensors_device",
+      "tier": "sidecar_periph",
+      "purpose": "传感器 HAL；首期由宿主 sensorservice 持有",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/adsprpc-smd",
+      "major": null, "minor": null,
+      "mode": "0660", "owner": "root", "group": "root",
+      "selinux": "vendor_qdsp_device",
+      "tier": "sidecar_periph",
+      "purpose": "ADSP RPC（音频/传感器）；首期后置",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/ipa",
+      "major": null, "minor": null,
+      "mode": "0660", "owner": "root", "group": "root",
+      "selinux": "vendor_ipa_dev",
+      "tier": "sidecar_periph",
+      "purpose": "Modem/IPA 数据通道；首期后置",
+      "evidence": "实测"
+    },
+    {
+      "path": "/dev/video*, /dev/v4l-subdev*, /dev/media*, /dev/cvp",
+      "major": null, "minor": null,
+      "mode": "0660", "owner": "root", "group": "root",
+      "selinux": "video_device",
+      "tier": "sidecar_periph",
+      "purpose": "相机 V4L2 链路（6×csiphy/actuator/4×sensor/4×eeprom/3×flash/icp/jpeg/fd）；首期后置，slot2 0x885a 料号待终核",
+      "evidence": "实测"
+    }
+  ]
+}

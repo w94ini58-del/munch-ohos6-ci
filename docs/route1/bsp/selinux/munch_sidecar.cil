@@ -1,0 +1,41 @@
+; SPDX-License-Identifier: Apache-2.0
+;; munch R1 sidecar SELinux delta —— 最小域策略草案（未上机，Enforcing 前复核 neverallow）。
+;;
+;; 约束（沿用 dijun 范式）：
+;;   - 不新增宽泛 domain；独立最小域：munch_sidecar_init / munch_freezer_daemon / munch_viewport_bridge
+;;   - 零 new type/typeattribute、零 neverallow；只放行现有域与既有节点类型。
+;;   - 设备访问控制在 cgroup device 控制器关闭的前提下，靠节点权限位 + 本策略放行。
+;;
+;; 节点类型分层与用途对照：../profiles/xiaomi/munch/sidecar-devices.json
+;; 待在线复核：现有域列表、各节点真实 SELinux 上下文、既有 neverallow 与 seapp_contexts。
+
+;; ---- munch_viewport_bridge：宿主视口桥域 ----
+;; ION dma-buf / KGSL / KMS scan-out / uinput 触摸回灌 / binder 直通
+(allow munch_viewport_bridge ion_device (chr_file (getattr ioctl open read write)))
+(allow munch_viewport_bridge gpu_device (chr_file (getattr ioctl open read write)))
+(allow munch_viewport_bridge graphics_device (chr_file (getattr ioctl open read write)))
+(allow munch_viewport_bridge uhid_device (chr_file (getattr ioctl open read write)))
+(allow munch_viewport_bridge binder_device (chr_file (getattr ioctl open read write)))
+(allow munch_viewport_bridge hwbinder_device (chr_file (getattr ioctl open read write)))
+(allow munch_viewport_bridge vndbinder_device (chr_file (getattr ioctl open read write)))
+(allow munch_viewport_bridge munch_sidecar_socket (sock_file (getattr open read write)))
+
+;; ---- munch_sidecar_init：sidecar 引导域 ----
+;; 挂载命名空间/cgroup2 入组/运行目录/普通 fuse 存储桥
+(allow munch_sidecar_init cgroup2 (dir (getattr open read search write)))
+(allow munch_sidecar_init munch_virt_service_data (dir (add_name create getattr open read search write)))
+(allow munch_sidecar_init fuse_device (chr_file (getattr ioctl open read write)))
+(allow munch_sidecar_init self (unix_dgram_socket (create connectto)))
+
+;; ---- munch_freezer_daemon：cgroup2 freezer 租约守护 ----
+(allow munch_freezer_daemon cgroup2 (dir (getattr open read search write)))
+(allow munch_freezer_daemon munch_virt_service_data (dir (getattr open read search write)))
+
+;; ---- sidecar_periph（首期后置，默认不桥接，规则预留） ----
+;; (allow munch_viewport_bridge tee_device (chr_file (getattr ioctl open read write)))
+;; (allow munch_viewport_bridge fingerprint_device (chr_file (getattr ioctl open read write)))
+;; (allow munch_viewport_bridge nfc_device (chr_file (getattr ioctl open read write)))
+;; (allow munch_viewport_bridge sensors_device (chr_file (getattr ioctl open read write)))
+;; (allow munch_viewport_bridge vendor_qdsp_device (chr_file (getattr ioctl open read write)))
+;; (allow munch_viewport_bridge vendor_ipa_dev (chr_file (getattr ioctl open read write)))
+;; (allow munch_viewport_bridge video_device (chr_file (getattr ioctl open read write)))

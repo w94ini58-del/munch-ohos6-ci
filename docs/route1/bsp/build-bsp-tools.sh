@@ -26,19 +26,19 @@ CFLAGS="-static -O2 -Wall -Wextra -D_GNU_SOURCE -std=c11"
 mkdir -p "$TOOLS" "$LOG"
 [ "${1:-}" = "--clean" ] && rm -f "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi"
 
-echo "[1/6] 编译 munch_sidecar_init"
+echo "[1/7] 编译 munch_sidecar_init"
 $GCC $CFLAGS -o "$TOOLS/munch_sidecar_init" "$TOOLS/munch_sidecar_init.c"
 $STRIP -s "$TOOLS/munch_sidecar_init"
 
-echo "[2/6] 编译 probe-priv"
+echo "[2/7] 编译 probe-priv"
 $GCC $CFLAGS -o "$TOOLS/probe-priv" "$TOOLS/probe-priv.c"
 $STRIP -s "$TOOLS/probe-priv"
 
-echo "[3/6] 编译视口桥协议自测 munch_vp_selftest"
+echo "[3/7] 编译视口桥协议自测 munch_vp_selftest"
 $GCC $CFLAGS -I"$VP" -o "$TOOLS/munch_vp_selftest" "$VP/munch_vp_selftest.c" "$VP/munch_vp_bridge.c"
 $STRIP -s "$TOOLS/munch_vp_selftest"
 
-echo "[4/6] 编译宿主桥骨架 munch_host_bridge + 消费侧 napi 骨架 munch_viewport_napi（host-test 路径）"
+echo "[4/7] 编译宿主桥骨架 munch_host_bridge + 消费侧 napi 骨架 munch_viewport_napi（host-test 路径）"
 $GCC $CFLAGS -I"$VP" -I"$B/hdr/include" -o "$TOOLS/munch_host_bridge" \
     "$TOOLS/munch_viewport_bridge.c" "$TOOLS/vp_drm_mp.c" "$TOOLS/vp_touch_uinput.c" \
     "$VP/munch_vp_bridge.c" "$VP/munch_drm_present.c"
@@ -47,7 +47,14 @@ $GCC $CFLAGS -DMUNCH_HOST_VIEW_TEST -I"$VP" -o "$TOOLS/munch_viewport_napi" \
     "$TOOLS/munch_viewport_napi.c" "$VP/munch_vp_bridge.c"
 $STRIP -s "$TOOLS/munch_viewport_napi"
 
-echo "[5/6] qemu 冒烟（sidecar / viewport 协议 / 宿主桥骨架 / napi 骨架）"
+echo "[5/7] fs 脚本自测（EROFS 暂存/解析/挂载/fuse 探测/设备节点桥接 dry-run）"
+FSMOCK="$B/build/mock-fs-selftest"
+rm -rf "$FSMOCK"; mkdir -p "$FSMOCK"
+sh "$B/build/bsp-munch/profiles/xiaomi/munch/fs/munch_sidecar_fs.sh" --self-test "$FSMOCK" | tee "$LOG/fs-selftest.out"
+grep -q "MUNCH_SIDECAR_FS_SELFTEST_PASS" "$LOG/fs-selftest.out" || { echo "致命：fs 脚本 selftest 未 PASS"; exit 1; }
+rm -rf "$FSMOCK"
+
+echo "[6/7] qemu 冒烟（sidecar / viewport 协议 / 宿主桥骨架 / napi 骨架）"
 "$QEMU" "$TOOLS/munch_sidecar_init" --selftest | tee "$LOG/sidecar-selftest.out"
 grep -q '"selftest":"PASS"' "$LOG/sidecar-selftest.out" || { echo "致命：sidecar selftest 未 PASS"; exit 1; }
 "$QEMU" "$TOOLS/munch_vp_selftest" | tee "$LOG/vp-selftest.out"
@@ -57,7 +64,7 @@ grep -q '"selftest":"PASS"' "$LOG/host-bridge-selftest.out" || { echo "致命：
 "$QEMU" "$TOOLS/munch_viewport_napi" --selftest | tee "$LOG/napi-selftest.out"
 grep -q '"selftest":"PASS"' "$LOG/napi-selftest.out" || { echo "致命：napi 骨架 selftest 未 PASS"; exit 1; }
 
-echo "[6/6] 产物校验"
+echo "[7/7] 产物校验"
 file "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi"
 ls -l "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi"
 echo "OK: BSP 工具离线构建完成"
