@@ -38,8 +38,8 @@
 - 设备配方 `device.yaml` 已起草：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
 ## 源码快照（20261222）
-- `route1-src-20261222.tar.gz`（188280B，58 文件），sha256 `f9b45a1a998d4192d2bf9869c6a142649b48752a4c173619b71a4e9a2a3f0627`
-- 含 bsp/（device.yaml、HARDWARE.md、fs/munch_sidecar_fs.sh、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
+- `route1-src-20261222.tar.gz`（189599B，60 文件），sha256 `32862e67caaa8307e46c38834dd4c5d4ff40e6129f02c65d602170007d174890`
+- 含 bsp/（device.yaml、HARDWARE.md、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
 
 ## 硬约束
