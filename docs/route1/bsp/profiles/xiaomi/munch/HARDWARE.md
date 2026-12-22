@@ -25,11 +25,12 @@
 | `unshare(CLONE_NEWUTS)` | OK | UTS 命名空间可用 |
 | `unshare(CLONE_NEWUSER)` | **EINVAL**，`CONFIG_USER_NS` off | 不能建用户命名空间 |
 | `unshare(CLONE_NEWPID)` | **EINVAL**，`CONFIG_PID_NS` off | 不能建 PID 命名空间 → 放弃完整 PID1 容器形态，改 sidecar 模型 |
-| binderfs 挂载 | OK（`CONFIG_ANDROID_BINDERFS=y`） | 私有 binderfs 可建节点 |
+| binderfs 挂载 | OK（`CONFIG_ANDROID_BINDERFS=y`） | 私有 binderfs 可建节点；私有实例节点类型沿用既有 `binder_device/hwbinder_device/vndbinder_device`，无需新 CIL 类型；节点默认 0600 root:root（系统实例为 0666），非 root 访问需 init 时 chmod，见 §3.1 |
 | bind-mount | OK | 目录绑定挂载可用（存储桥主路径） |
+| pivot_root | **EINVAL(22)**（root shell 实测，bind-mount 已成功后） | 不能用 pivot_root 切根；sidecar 根盘装配回退 `chroot` + MS_BIND 层叠，不依赖 pivot_root |
 | cgroup2 freezer | OK | `/sys/fs/cgroup`，`cgroup.freeze` 可写，熄屏冻结可用 |
 | cgroup device 控制器 | **未置**（`CONFIG_CGROUP_DEVICE` off） | BPF_CGROUP_DEVICE 白名单不可用；设备访问控制改靠权限位 + SELinux |
-| FUSE passthrough | 节点缺失（无 `parameters/passthrough`、无 `max_stack_depth`） | 仅普通 fuse；回退 MS_BIND 直通或普通 fuse |
+| FUSE passthrough | `/dev/fuse` root shell 可 open；passthrough 参数缺失（无 `parameters/passthrough`、无 `max_stack_depth`） | 仅普通 fuse；回退 MS_BIND 直通或普通 fuse |
 | EROFS | config.gz 标注 off，但 `/apex/*.erofs` loop 挂载实测成功 | sidecar 镜像优先 erofs loop，失败回退 ext4/f2fs 目录 |
 | `/dev/ion` | 在，主 10,61；**无 `/dev/dma_heap`** | 沿用已验证 ION/PRIME 路径 |
 
@@ -65,6 +66,13 @@
 | `/dev/sp_keymaster_ssr`（234,3） | `vendor_sp_keymaster_ssr_device` |
 | 相机 `/dev/video*`、`/dev/v4l-subdev*`、`/dev/media*`、`/dev/cvp` | `video_device` |
 | `/dev/ccid_bulk`、`/dev/ccid_ctrl` | `device` |
+| 系统 binderfs `/dev/binderfs/binder`（484,1，0666） | `binder_device` |
+| 系统 binderfs `/dev/binderfs/binder-control`（484,0，0600） | `binder_device` |
+| 系统 binderfs `/dev/binderfs/hwbinder`（484,2，0666） | `hwbinder_device` |
+| 系统 binderfs `/dev/binderfs/vndbinder`（484,3，0666） | `vndbinder_device` |
+| 私有 binderfs 实例节点（实测 484,4–7，0600 root:root） | 同上三类既有类型，自动继承 |
+
+> 私有 binderfs（`mount binder <dir> -t binder`，选项 `rw,relatime,max=1048576`）挂载后内核自动创建 `binder`/`binder-control`/`hwbinder`/`vndbinder` 四个节点，SELinux 类型与系统实例一致；`binder_logs` 目录类型 `binderfs_logs`。私有实例节点权限位 0600，区别于系统实例 hwbinder/vndbinder/binder 的 0666；sidecar 若以非 root 身份打开需在 init 阶段 `chmod 0666` 或按 uid 映射授权。
 
 > sidecar CIL 占位规则按上述既有类型对齐；自研服务域 `munch_sidecar_init/viewport_bridge/freezer_daemon` 需在 BSP 注册时显式 `allow` 对应设备类型。
 
@@ -124,14 +132,16 @@
 | `v4l-subdev21` | `cam-jpeg` | JPEG 编码 |
 | `v4l-subdev22` | `cam-fd` | 人脸检测 |
 
-#### 传感器槽位 / ID 实测（dmesg `cam_sensor_driver_cmd`）
+#### 传感器槽位 / ID 实测（dmesg `CAM-SENSOR Probe success`）
 
-| slot | 从机地址 | sensor_id | 角色（按 K40S 公开配置推定，料号待 DT 复核） |
-|---|---|---|---|
-| 0 | 0x20 | 0x0582 | 主摄，64MP（IMX682 系） |
-| 1 | 0x20 | 0x0596 | 副摄（景深/辅摄） |
-| 2 | 0x6c | 0x885a | 超广角，8MP（OV885x 系） |
-| 3 | 0x6e | 0x02e0 | 2MP 微距/景深（GC02xx 系） |
+| slot | 从机地址 | sensor_id | 料号（对照 `/vendor/lib64/camera` 厂商库） | 角色 |
+|---|---|---|---|---|
+| 0 | 0x20 | 0x0582 | IMX582（`com.qti.sensor.munch_imx582.so`，wide 批次） | 主摄 |
+| 1 | 0x20 | 0x0596 | IMX596（`com.qti.sensor.munch_imx596.so`，front 批次） | 前置 |
+| 2 | 0x6c | 0x885a | OV64B40 系（`com.qti.sensor.munch_ov64b40.so`，64MP wide 批次；ID→料号待驱动 ID 表终核） | 主摄（批次备选） |
+| 3 | 0x6e | 0x02e0 | GC02M1（`com.qti.sensor.munch_gc02m1.so`，macro 批次） | 微距 |
+
+> 厂商库同时在仓但本机未探测到的批次变体：OV8856（`ov8856`，ultra/超广角批次）、S5K5E8YX（`umi_sunny_s5k5e8yx_depth`，景深批次）、IMX563（`imx563.so`）；同型号 EEPROM/actuator 按厂牌（ofilm/sunny/aac）出多份 `.so/.bin`，属批次差异。料号→硬件角色的最终映射以 vendor DT / sensor 驱动 ID 表为准。
 
 ## 5. 分区与 BYOF 素材（实测）
 
@@ -151,5 +161,5 @@
 
 1. ~~WiFi 芯片具体型号与固件文件名~~ **已闭环**：QCA6390（WCN6855），固件 `/vendor/firmware/wlan/qca_cld/qca6390/`，见 §4。
 2. ~~相机 ISP 字符设备名与 `/dev` 完整节点清单；`/dev/qseecom` SELinux 类型~~ **已闭环**：V4L2 映射见 §4.1，qseecom=`tee_device`（501,0）。4 颗传感器 slot/ID 已采（§4.1 表）；具体料号与角色映射待 vendor DT / sensor 驱动复核。
-3. binderfs 私有挂载后的节点 SELinux 上下文与现有域（供 CIL 占位规则对齐）。
+3. ~~binderfs 私有挂载后的节点 SELinux 上下文与现有域~~ **已闭环**：私有实例节点自动继承既有 `binder_device/hwbinder_device/vndbinder_device` 类型，详见 §3.1；残留项仅为私有节点 0600 → 非 root 打开的授权方式在 sidecar init 落地时确定。
 4. ~~属性区 `__properties__` ABI 常量~~ **已闭环**：对本机 A17 libc.so 反汇编复核，magic `0x504f5250`、version `0xfc6ed0ab` 与参照一致；见 `PROP-ABI-VERIFY.md`。面积/头长/值长/初始占用随合成区构造按偏移自检。
