@@ -1,0 +1,83 @@
+# devlibs 清单（合并探针盘自包含厂商图形栈）
+# 生成：2026-12-22，依据 gfx-selftest.c dsos[] 批次 + DT_NEEDED 闭包审计补齐。
+# 设备：munch 21181a0d，Android 17，内核 4.19.325。
+# 状态：60 个 .so，DT_NEEDED 闭包已扫净（readelf -d 无缺失依赖）。
+# 布局：本目录镜像设备路径；探针 PID1 先 mkdir /system/lib64 /vendor/lib64，
+#       再 mount --bind：system/lib64 -> /system/lib64，vendor/lib64 -> /vendor/lib64，
+#       使 gfx 里硬编码路径直接解析。
+# 注意：DT_NEEDED 干净只代表链接级依赖齐；未解析强符号仍需上机用闭包审计（--maudit）确认。
+
+## system/lib64（40）
+android.hardware.common-V2-ndk.so
+android.hardware.graphics.allocator@2.0.so
+android.hardware.graphics.allocator@3.0.so
+android.hardware.graphics.allocator@4.0.so
+android.hardware.graphics.allocator-V2-ndk.so
+android.hardware.graphics.common@1.0.so
+android.hardware.graphics.common@1.1.so
+android.hardware.graphics.common@1.2.so
+android.hardware.graphics.common-V7-ndk.so
+android.hardware.graphics.mapper@2.0.so
+android.hardware.graphics.mapper@2.1.so
+android.hardware.graphics.mapper@3.0.so
+android.hardware.graphics.mapper@4.0.so
+ld-android.so
+libaconfig_storage_read_api_cc.so
+libapexsupport.so
+libbase.so
+libbinder_ndk.so
+libbinder.so
+libc++.so
+libc.so
+libcutils.so
+libdl_android.so
+libdl.so
+libdmabufheap.so
+libgralloctypes.so
+libhardware.so
+libhidlbase.so
+libhidltransport.so
+libhwbinder.so
+libion.so
+liblog.so
+libm.so
+libnativewindow.so
+libstdc++.so
+libsync.so
+libui.so
+libutils.so
+libvndksupport.so
+libz.so
+
+## vendor/lib64（17）
+libadreno_utils.so
+libGLESv1_CM_adreno.so
+libgralloccore.so
+libgralloc.qti.so
+libgrallocutils.so
+libgsl.so
+libllvm-glnext.so
+libqdMetaData.so
+vendor.qti.hardware.display.mapper@1.0.so
+vendor.qti.hardware.display.mapper@1.1.so
+vendor.qti.hardware.display.mapper@2.0.so
+vendor.qti.hardware.display.mapper@3.0.so
+vendor.qti.hardware.display.mapper@4.0.so
+vendor.qti.hardware.display.mapperextensions@1.0.so
+vendor.qti.hardware.display.mapperextensions@1.1.so
+
+## vendor/lib64/egl（3）
+eglSubDriverAndroid.so
+libEGL_adreno.so
+libGLESv2_adreno.so
+
+## vendor/lib64/hw（2）
+android.hardware.graphics.mapper@3.0-impl-qti-display.so
+android.hardware.graphics.mapper@4.0-impl-qti-display.so
+
+## 体积
+system 7.8M，vendor 12M，合计 20M；打进 128MB boot.img 时内核 49M + ramdisk(gz) 需盯总容量。
+
+## 拉取备注（Windows adb）
+- 判断存在性用不带重定向的 `ls <remote>`；行内带 `2>/dev/null` 会把引号弄坏导致全 MISS。
+- `adb pull <remote 文件> <local 文件>` 必须显式给本地文件名；拉完检查无嵌套目录（曾出现整 /system/lib64 被 dump 成 lib64/lib64）。
