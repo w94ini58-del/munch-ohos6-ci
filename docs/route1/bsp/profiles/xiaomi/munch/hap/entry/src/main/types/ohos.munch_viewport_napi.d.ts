@@ -3,12 +3,12 @@
  * "munch_viewport" (/system/lib64/module/libmunch_viewport.z.so).
  *
  * Methods mirror tools/munch_viewport_napi.c napi_property_descriptor table:
- *   connectViewport(vpSocket, touchSocket)
+ *   connectViewport(consumerSock, touchSock)
  *   disconnectViewport()
  *   getViewportStatusJson()
  */
 declare module "@ohos:munch_viewport" {
-  export function connectViewport(vpSocket: string, touchSocket: string): boolean;
+  export function connectViewport(consumerSock: string, touchSock: string): boolean;
 
   export function disconnectViewport(): boolean;
 
