@@ -34,9 +34,16 @@
 ## 第六轮在线实测补充（2026-12-22 23:30，手机插 Windows PC，adb 只读）
 - **WiFi/BT**：实载 **QCA6390（WCN6855）**，Wi-Fi 6，2.4G/5G，max 1200 Mbps；驱动 `cnss_pci`，平台节点 `b0000000.qcom,cnss-qca6390`，BT 节点 `vendor:bt_qca6390`，LE Audio SWB。固件 `/vendor/firmware/wlan/qca_cld/qca6390/{wlan_mac.bin,WCNSS_qcom_cfg.ini}`；厂商目录另含未启用 qca6490 备用 bundle。
 - **相机 V4L2**：video0=cam-req-mgr、video1=cam_sync、video32/33 空名 cvp 节点；media0/1；cvp；23 个 subdev 映射（cpas/isp/6×csiphy/actuator/4×sensor/4×eeprom/3×flash/icp/jpeg/fd）见 HARDWARE.md §4.1。
-- **传感器 slot/ID**（dmesg `CAM-SENSOR Probe success`）：slot0 0x20 id 0x0582（主摄 IMX682 系 64MP）、slot1 0x20 id 0x0596（副摄）、slot2 0x6c id 0x885a（超广角 OV885x 系 8MP）、slot3 0x6e id 0x02e0（2MP 微距/景深 GC02xx 系）；具体料号/角色待 vendor DT 复核。
+- **传感器 slot/ID**（dmesg `CAM-SENSOR Probe success`）：slot0 0x20 id 0x0582、slot1 0x20 id 0x0596、slot2 0x6c id 0x885a、slot3 0x6e id 0x02e0；料号/角色复核见第八轮。
 - **QSEE**：`/dev/qseecom` 501,0，system:drmrpc 0660，`tee_device`；伴生 `qsee_ipc_irq_spss`（509,0，`vendor_qsee_ipc_irq_spss_device`）、`sp_keymaster_ssr`（234,3，`vendor_sp_keymaster_ssr_device`）。
-- 离线闸门：`build-bsp-tools.sh --clean` 重编 3 个静态 ELF，qemu 冒烟 20 项全 PASS，BuildID 不变（sidecar_init `4ef93284…`、probe-priv `9312ad7b…`、vp_selftest `3bfbc397…`）。
+- 离线闸门：`build-bsp-tools.sh --clean` 重编 3 个静态 ELF，qemu 冒烟 20 项全 PASS。
+
+## 第八轮在线实测补充（2026-12-22 23:50，手机插 Windows PC，adb root）
+- **binderfs 私有实例**：`mount binder <dir> -t binder`（选项 `rw,relatime,max=1048576`）后内核自动创建 `binder`(484,5)/`binder-control`(484,4)/`hwbinder`(484,6)/`vndbinder`(484,7) 四节点；SELinux 类型自动继承既有 `binder_device/hwbinder_device/vndbinder_device`，无需新 CIL 类型。私有节点 0600 root:root（系统实例 hwbinder/vndbinder/binder 为 0666），非 root 打开需在 sidecar init 阶段 chmod 或按 uid 映射授权。
+- **pivot_root**：root shell 内 bind-mount 成功后 `pivot_root` 仍 **EINVAL(22)**；切根路径回退 `chroot` + MS_BIND 层叠，不照搬参照的 pivot_root 步骤。
+- **节点 open**：`/dev/fuse`、`/dev/kgsl-3d0` 在 root shell 可 open（与宿主 shell 一致；裸 PID1 直开 kgsl 超时的死路结论不变）。
+- **传感器料号复核**（对照 `/vendor/lib64/camera` 厂商库）：slot0 0x0582=IMX582 主摄、slot1 0x0596=IMX596 前置、slot2 0x885a=OV64B40 系 64MP 批次备选、slot3 0x02e0=GC02M1 微距；仓内批次变体 OV8856（ultra/超广角）、S5K5E8YX（景深）、IMX563 本机未探测到。
+- 探针源码 `probe-priv.c` 新增 `binderfs_node` 枚举（getxattr `security.selinux` + rdev major/minor + mode），真机结构化 JSON 回收；离线闸门 20 项 PASS，probe-priv BuildID `aeacc541343b6315c425d773781388ca17568f27`。
 
 ## bionic 属性区 ABI 复核（离线，本机 A17 libc.so）
 - 被测 devlibs libc.so（BuildID `48c4b183...`，aarch64 not stripped）；入口 `__system_property_area_init` → `SystemProperties::AreaInit`。
@@ -59,7 +66,8 @@
 1. 放弃完整 PID1 容器形态；走 sidecar 模型：共享宿主 PID/USER，仅独立挂载命名空间 + cgroup2 冻结。
 2. 去掉 BPF_CGROUP_DEVICE 守卫，节点控制靠权限位 + SELinux。
 3. 存储桥用 MS_BIND/普通 fuse；属性区 magic/version 已对本机 A17 bionic 复核一致。
-4. G1 权限通道已通；剩余硬阻塞是 G5（OH native 子集 + HAP 工具链）与 G4（视口桥对接已通 ION/PRIME/KMS scan-out）。
+4. pivot_root 不可用 → 切根回退 chroot + MS_BIND 层叠。
+5. G1 权限通道已通；剩余硬阻塞是 G5（OH native 子集 + HAP 工具链）与 G4（视口桥对接已通 ION/PRIME/KMS scan-out）。
 
 ## 第二轮精读补充
 - 宿主桥自身就要 `dlopen(libnative_vsync.z.so)`：G5 的 OH native 子集是宿主桥前置。
@@ -67,13 +75,13 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261222 第七轮，当前基线）
-- `route1-src-20261222.tar.gz`（205824B，64 文件），sha256 `e8099a42026ac4d7e8a11f244a0711b2eb7aa2e83fb3b00d21703eac1fdcd250`
-- 包：https://aka.doubaocdn.com/s/TF4yllfLpI ；校验：https://aka.doubaocdn.com/s/EUyXJk9Hwt
+## 源码快照（20261222 第八轮，当前基线）
+- `route1-src-20261222.tar.gz`（207278B，64 文件），sha256 `fc1da5a1f31b6773bf2e9532d7740be06e708616844d105caf01306682484dc0`
+- 包：https://aka.doubaocdn.com/s/xJgsM6eMEI ；校验：https://aka.doubaocdn.com/s/D9OGUyrIRb
 - 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测+G4 桥设计、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
+- 第七轮基线（已被取代）：205824B/64 文件，sha `e8099a42026ac4d7e8a11f244a0711b2eb7aa2e83fb3b00d21703eac1fdcd250`，包 `https://aka.doubaocdn.com/s/TF4yllfLpI`。
 - 第六轮基线（已被取代）：202411B/63 文件，sha `ae81c66c52727d20093f32ff297de12269df7aab6529872a18247e807db9e1ef`，包 `https://aka.doubaocdn.com/s/pTUxAb7YMa`。
-- 第五轮基线（已被取代）：201091B/63 文件，sha `5dcb217d664341fbcac295ae2406186bf534f3faaf18aa1987a9cc54436c243d`。
 
 ## 硬约束
 不回退 A14/A15 LineageOS/crDroid；不走 GSI/DSU；不用双槽 B 位或覆盖替换；
