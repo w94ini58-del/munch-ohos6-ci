@@ -31,10 +31,15 @@
 - 节点 SELinux 上下文（`ls -Z`）：ion_device/gpu_device/graphics_device/uhid_device/fuse_device/fingerprint_device/nfc_device/sensors_device/vendor_qdsp_device/vendor_ipa_dev。
 - 分区：bootchain 与只读保护分区已按 `/dev/block/by-name` 实测回填 `device.yaml` `safety`；不重格式化宿主 /data。
 
+## bionic 属性区 ABI 复核（离线，本机 A17 libc.so）
+- 被测 devlibs libc.so（BuildID `48c4b183...`，aarch64 not stripped）；入口 `__system_property_area_init` → `SystemProperties::AreaInit`。
+- 反汇编 `prop_area::map_fd_ro`：头 +8 magic `0x504f5250`（"PROP"）、+12 version `0xfc6ed0ab`，**与 dijun 参照常量一致**，可沿用 `dijun_prop_area.h`。
+- 面积/头长/值长/初始占用属 dijun 内部仿真布局，随合成区构造按源码偏移自检；详见快照 `bsp/PROP-ABI-VERIFY.md`。
+
 ## 落地修订（对照 dijun）
 1. 放弃完整 PID1 容器形态；走 sidecar 模型：共享宿主 PID/USER，仅独立挂载命名空间 + cgroup2 冻结。
 2. 去掉 BPF_CGROUP_DEVICE 守卫，节点控制靠权限位 + SELinux。
-3. 存储桥用 MS_BIND/普通 fuse；属性区对本机 A17 bionic libc 复核 ABI。
+3. 存储桥用 MS_BIND/普通 fuse；属性区 magic/version 已对本机 A17 bionic 复核一致。
 4. G1 权限通道已通；剩余硬阻塞是 G5（OH native 子集 + HAP 工具链）与 G4（视口桥对接已通 ION/PRIME/KMS scan-out）。
 
 ## 第二轮精读补充
@@ -43,10 +48,10 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261222 第二轮）
-- `route1-src-20261222.tar.gz`（192804B，60 文件），sha256 `6749b5589c49cdaf9bbeceb40e3f590c290db97769d3dcdc3414741a0eeec782`
-- 包：https://aka.doubaocdn.com/s/XQimWr0uyX ；校验：https://aka.doubaocdn.com/s/IKCMMoVLR9
-- 含 bsp/（device.yaml、HARDWARE.md、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
+## 源码快照（20261222 第三轮，含 ABI 复核记录）
+- `route1-src-20261222.tar.gz`（193918B，61 文件），sha256 `a27f78a984778b26999c7d2e185c41089c6799ec54bd35b413812cd7b7d9b1c1`
+- 包：https://aka.doubaocdn.com/s/AYqo6s7lg0 ；校验：https://aka.doubaocdn.com/s/IjlVcPlObW
+- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
 
 ## 硬约束
