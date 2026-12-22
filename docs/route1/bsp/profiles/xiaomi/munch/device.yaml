@@ -1,6 +1,6 @@
 # PaeoniaOS Declarative Device Porting Recipe — Redmi K40S (munch / SM8250-AC)
 # 参照 builder/examples/dijun-reference.yaml 与 schemas/device.schema.json 起草。
-# 标 [TBD] 的字段需手机在线采集或内核/编译阶段确认；已知事实来自真机 getprop / 探针。
+# 已知事实来自真机 getprop / dumpsys / 探针（2026-12-22 在线采集）；剩余 [TBD] 为内核/编译阶段确认项。
 # 硬件矩阵见 HARDWARE.md；sidecar EROFS/挂载脚本见 fs/munch_sidecar_fs.sh。
 # SPDX-License-Identifier: Apache-2.0
 schema_version: "1.0"
@@ -10,12 +10,15 @@ device:
   model: "Redmi K40S"
   codename: "munch"
   model_number: "22021211RC"
+  serial: "21181a0d"
   form_factor: "phone"
   arch: "arm64"
 
 soc:
   family: "qualcomm-kona"
-  cpu_clusters: "1x Cortex-A77 @2.96GHz + 3x Cortex-A77 + 4x Cortex-A55 (SM8250-AC, 骁龙 870)"
+  soc_model: "SM8250-AC"
+  board_platform: "kona"
+  cpu_clusters: "1x Cortex-A77 @2.96GHz (cpu7) + 3x Cortex-A77 @2.42GHz (cpu4-6) + 4x Cortex-A55 @1.80GHz (cpu0-3), SM8250-AC 骁龙 870"
   bsp_repo: "PaeoniaOS-Devices/xiaomi-munch-bsp"   # [TBD] 待新建，对应本机 build/bsp-munch 骨架
   bsp_profile: "xiaomi/munch"
   kernel_repo: "PaeoniaOS-Devices/xiaomi-munch-kernel" # [TBD] 另一条 6.6 内核线在 kbuild/linux-6.6.y
@@ -24,13 +27,15 @@ compatibility:
   core_min_version: "0.2.0"
   builder_min_version: "0.2.0"
 
-engineering_stage: "stage-0"   # 调研拆解 + 特权探针阶段；未到容器骨架编译
+engineering_stage: "stage-0"   # 调研拆解 + 特权探针 + 在线事实回填阶段；未到 sidecar 骨架正式引导
 
 bootloader:
   ab_slots: true
   target_slot: "b"
-  # unlocked，verifiedbootstate=orange；root=Magisk（u:r:magisk:s0）
-  # 内核配置：USER_NS off, PID_NS off, NET_NS y, UTS_NS y, BINDERFS y, CGROUP_DEVICE off, EROFS 运行时可挂
+  unlocked: true                      # verifiedbootstate=orange
+  root: "Magisk (u:r:magisk:s0, uid=0/gid=0)"
+  # 内核配置（probe-priv 实测）：USER_NS off(EINVAL), PID_NS off(EINVAL), NET_NS y, UTS_NS y,
+  # BINDERFS y, CGROUP_DEVICE off, EROFS 运行时可挂, FUSE passthrough 节点缺失, 无 /dev/dma_heap
 
 kernel:
   version: "4.19.325-cip135-st19-Extreme++Gaming-HyperOS-BMW-gfcf366797808"
@@ -43,10 +48,15 @@ kernel:
 display:
   driver: "msm-drm-kona"
   resolution: "1080x2400"
-  max_refresh_hz: 120   # [TBD] 待在线核对 sysfs/modes
+  dpi: 440                            # density 2.75; 物理 xDpi 394.705 / yDpi 394.307
+  max_refresh_hz: 120                 # dumpsys display 实测：60/90/120，默认 mode2 120Hz
   ltpo: false
-  dpi: 440              # [TBD]
   dp_alt_mode: "none"
+  # 以下为 schema 外扩展事实（HARDWARE.md §3 同步）
+  supported_refresh_hz: [60, 90, 120]
+  hdr_types: [2, 3, 4]
+  cutout: "top-center 居中挖孔, top inset 80px (x 513-567, 宽 54px)"
+  rounded_corner_radius_px: 106
 
 gpu:
   hardware: "Adreno 650"
@@ -54,39 +64,173 @@ gpu:
   tpidr_el0_trampoline: true
   fallback_mesa_driver: "turnip"
 
+# 真机 /dev 节点清单（2026-12-22 在线 ls -l；主设备号/权限/属主/上下文）
+device_nodes:
+  present:
+    - path: "/dev/ion"
+      major_minor: "10,61"
+      owner_group: "system:system"
+      mode: "0664"
+      selinux_context: "u:object_r:ion_device:s0"
+      note: "ION dma-buf 堆；drm8 探针已经 PRIME 成功 scan-out"
+    - path: "/dev/kgsl-3d0"
+      major_minor: "503,0"
+      owner_group: "system:system"
+      mode: "0666"
+      selinux_context: "u:object_r:gpu_device:s0"
+      note: "Adreno KGSL；裸 PID1 直开 open ETIMEDOUT，须经宿主 GPU 上电链路"
+    - path: "/dev/dri/card0"
+      major_minor: "226,0"
+      owner_group: "root:graphics"
+      mode: "0666"
+      selinux_context: "u:object_r:graphics_device:s0"
+    - path: "/dev/dri/renderD128"
+      major_minor: "226,128"
+      owner_group: "root:graphics"
+      mode: "0666"
+      selinux_context: "u:object_r:graphics_device:s0"
+    - path: "/dev/uinput"
+      major_minor: "10,223"
+      owner_group: "uhid:uhid"
+      mode: "0660"
+      selinux_context: "u:object_r:uhid_device:s0"
+    - path: "/dev/fuse"
+      major_minor: "10,229"
+      owner_group: "root:root"
+      mode: "0600"
+      selinux_context: "u:object_r:fuse_device:s0"
+      note: "FUSE passthrough 节点缺失（无 parameters/passthrough）；存储桥走 MS_BIND / 普通 fuse"
+    - path: "/dev/goodix_fp"
+      owner_group: "goodix"
+      selinux_context: "u:object_r:fingerprint_device:s0"
+      note: "指纹；goodix 供应商（ro.hardware.fp.vendor=fpc,goodix）"
+    - path: "/dev/nq-nci"
+      selinux_context: "u:object_r:nfc_device:s0"
+      note: "NFC NXP NQ（nqnfc_2_0_hal_service running），I2C 端口"
+    - path: "/dev/sensors"
+      selinux_context: "u:object_r:sensors_device:s0"
+      note: "传感器；dumpsys sensorservice 117 项条目"
+    - path: "/dev/adsprpc-smd"
+      selinux_context: "u:object_r:vendor_qdsp_device:s0"
+      note: "ADSP RPC；音频/语音经子系统"
+    - path: "/dev/qseecom"
+      note: "QSEE 安全域（上下文待核）"
+    - path: "/dev/ipa"
+      selinux_context: "u:object_r:vendor_ipa_dev:s0"
+      note: "IPA 调制解调数据通道；rmnet_data0..6 + rmnet_ipa0"
+    - path: "/dev/v4l-subdev0..22"
+      note: "相机 V4L2 子设备 23 个；ISP/传感器/马达/EEPROM 子节点"
+  absent:
+    - "/dev/dma_heap"                 # 不存在；分配走 /dev/ion
+    - "/dev/ion 之外的其他 dma-buf 堆节点"
+
 sidecar:
   enabled: true
   bionic_api_level: 37    # Android 17 / SDK 37；属性区需对本机 bionic libc 复核
   # CONFIG_CGROUP_DEVICE off：不移植 BPF_CGROUP_DEVICE 白名单；设备访问控制靠节点权限位 + SELinux
-  services:               # [TBD] 守护进程名待在线采集映射（见 HARDWARE.md §4）
-    - "camera_isp"        # [TBD] 按本机 camera daemon 映射
-    - "ril_modem"         # [TBD]
-    - "audio_dsp"        # [TBD]
+  # services 为 schema 要求的字符串数组（侧车子系统名）；宿主守护进程映射见 daemon_map（schema 外扩展）
+  services:
+    - "camera"
+    - "ril_modem"
+    - "audio_dsp"
+    - "nfc"
+    - "fingerprint"
+  daemon_map:               # ps 实测进程名；BSP 服务注册在外部 builder/bsp，core 仓不含 .rc
+    camera:
+      host_daemons: ["cameraserver", "android.hardware.camera.provider@2.4-service_64"]
+      note: "camera ISP 侧车；首期不接管，经宿主 binder 暴露"
+    ril_modem:
+      host_daemons: ["qcrild"]
+      note: "modem/RIL；数据通道 IPA + rmnet_data0..6"
+    audio_dsp:
+      host_daemons: ["audioserver", "android.hardware.audio.service", "adsprpcd"]
+      note: "音频经 ADSP 子系统；/proc/asound 无 ALSA 卡可见"
+    nfc:
+      host_daemons: ["nqnfc_2_0_hal_service"]
+    fingerprint:
+      host_daemons: ["goodix_fp"]
 
 selinux:
-  target_mode: "permissive-trial"   # [TBD] 先 permissive 跑通，再收 enforcing；参照 dijun day-0 enforcing
+  target_mode: "permissive"        # 先 permissive 跑通，再收 enforcing；参照 dijun day-0 enforcing
   enforcement_model: "day-0"
   two_stage_boot_done: false
   zero_neverallow: true
+  state: "Enforcing"                 # 真机当前 Enforcing；Magisk 域 u:r:magisk:s0（schema 外扩展）
 
 power:
-  charge_bypass_percent: "[TBD]"
+  # munch 无充电旁路电路；schema 要求整数 50..100，置 100（不限流、不旁路）
+  charge_bypass_percent: 100
   standby_cpu_budget_pct: 1.0
+  # 以下为 schema 外扩展事实
+  power_supply_sysfs:               # /sys/class/power_supply/ 实测
+    - "battery"
+    - "bms"
+    - "bq2597x-master"
+    - "bq2597x-slave"
+    - "dc"
+    - "main"
+    - "pc_port"
+    - "usb"
+  charger: "BQ2597x 双充（master+slave）+ PMIC PM8250；fuel gauge bms"
 
 safety:
   oled_bri_zero_guard: true
-  untouched_bootchain_partitions:   # [TBD] 在线核对分区表（ls /dev/block/by-name）
-    - "xloader"
-    - "xloader_b"
-  ufs_readonly_partitions:          # [TBD] 在线核对；首期不重格式化宿主 /data
+  untouched_bootchain_partitions:   # 在线 by-name 实测；首期绝不下刷/格式化
+    - "xbl_a"
+    - "xbl_b"
+    - "xbl_config_a"
+    - "xbl_config_b"
+    - "abl_a"
+    - "abl_b"
+    - "aop_a"
+    - "aop_b"
+    - "boot_a"
+    - "boot_b"
+    - "vendor_boot_a"
+    - "vendor_boot_b"
+    - "dtbo_a"
+    - "dtbo_b"
+    - "vbmeta_a"
+    - "vbmeta_b"
+    - "vbmeta_system_a"
+    - "vbmeta_system_b"
+    - "devcfg_a"
+    - "devcfg_b"
+    - "featenabler_a"
+    - "featenabler_b"
+    - "imagefv_a"
+    - "imagefv_b"
+    - "cdt"
+    - "ddr"
+    - "metadata"
+  ufs_readonly_partitions:          # 在线 by-name 实测；首期不重格式化宿主 /data
     - "persist"
+    - "persistbak"
     - "modem_a"
     - "modem_b"
-    - "nvram"
-    - "nvdata"
-    - "nvcfg"
-    - "protect1"
-    - "protect2"
+    - "modemst1"
+    - "modemst2"
+    - "keymaster_a"
+    - "keymaster_b"
+    - "keystore"
+    - "vm-keystore"
+    - "apdp"
+    - "dip"
+    - "secdata"
+    - "devinfo"
+    - "frp"
+    - "misc"
+    - "cmnlib_a"
+    - "cmnlib_b"
+    - "cmnlib64_a"
+    - "cmnlib64_b"
+    - "multiimgqti_a"
+    - "multiimgqti_b"
+    - "multiimgoem_a"
+    - "multiimgoem_b"
+    - "oem_misc1"
+    - "countrycode"
+    - "cust"
 
 byof_inputs:
   zero_remote_blobs: true
