@@ -1,0 +1,3 @@
+# munch 容器 prop.default 占位（init 早期属性）
+# 命名空间、cgroup、binderfs、视口 socket 路径前缀待统一为 munch 段，例如：
+# ro.anco.svc_dir=/data/virt_service

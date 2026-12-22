@@ -1,0 +1,8 @@
+# munch 容器 build.prop 占位 —— 字段待在线采集回填（对照 xiaomi-xring-o1-bsp）
+# 容器内 Android 17 根盘属性，不覆盖宿主真实属性。
+ro.product.device=munch
+ro.product.model=22021211RC
+ro.board.platform=kona
+ro.soc.model=SM8250-AC
+# ro.opengles.version / ro.hardware.egl / ro.hardware.vulkan 待回填（Adreno 650）
+# 容器 APEX/linkerconfig 路径由 anco_early_setup 铺设

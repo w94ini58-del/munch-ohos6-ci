@@ -1,0 +1,4 @@
+# munch 容器 default.prop 占位
+# 容器侧车/服务的默认身份与权限位；宿主侧特权由 vendor 服务 + SELinux 域保证。
+ro.secure=1
+# debuggable / ro.adb.secure 按正式/自测两档，待回填
