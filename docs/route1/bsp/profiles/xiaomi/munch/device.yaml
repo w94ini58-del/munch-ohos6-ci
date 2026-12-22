@@ -64,6 +64,26 @@ gpu:
   tpidr_el0_trampoline: true
   fallback_mesa_driver: "turnip"
 
+connectivity:
+  wifi:
+    chip: "Qualcomm QCA6390 (WCN6855)"
+    driver: "cnss_pci"
+    platform_node: "b0000000.qcom,cnss-qca6390"
+    standard: "Wi-Fi 6 (802.11ax), 2.4G/5G, max TX/RX 1200 Mbps"
+    firmware_dir: "/vendor/firmware/wlan/qca_cld/qca6390/"
+    firmware_files: ["wlan_mac.bin", "WCNSS_qcom_cfg.ini"]
+    interfaces: ["wlan0", "p2p0", "wifi-aware0"]
+    note: "厂商固件目录另含未启用的 qca6490 备用 bundle；平台 DT 节点为 cnss-qca6390，实载 QCA6390"
+  bluetooth:
+    chip: "QCA6390 集成 BT"
+    platform_node: "vendor:bt_qca6390"
+    feature: "Qualcomm LE Audio SWB"
+    partitions: ["bluetooth_a", "bluetooth_b"]
+    note: "btpower 上电；固件随 modem/bt 分区"
+  nfc:
+    chip: "NXP NQ (I2C, ro.nfc.port=I2C)"
+    daemon: "nqnfc_2_0_hal_service"
+
 # 真机 /dev 节点清单（2026-12-22 在线 ls -l；主设备号/权限/属主/上下文）
 device_nodes:
   present:
@@ -114,12 +134,63 @@ device_nodes:
       selinux_context: "u:object_r:vendor_qdsp_device:s0"
       note: "ADSP RPC；音频/语音经子系统"
     - path: "/dev/qseecom"
-      note: "QSEE 安全域（上下文待核）"
+      major_minor: "501,0"
+      owner_group: "system:drmrpc"
+      mode: "0660"
+      selinux_context: "u:object_r:tee_device:s0"
+      note: "QSEE 安全域；伴生 qsee_ipc_irq_spss (509,0, vendor_qsee_ipc_irq_spss_device:s0)、sp_keymaster_ssr (234,3)"
     - path: "/dev/ipa"
       selinux_context: "u:object_r:vendor_ipa_dev:s0"
       note: "IPA 调制解调数据通道；rmnet_data0..6 + rmnet_ipa0"
-    - path: "/dev/v4l-subdev0..22"
-      note: "相机 V4L2 子设备 23 个；ISP/传感器/马达/EEPROM 子节点"
+    # 相机 V4L2 节点映射（2026-12-22 在线 /sys/class/video4linux/*/name 实测）
+    - path: "/dev/video0"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cam-req-mgr（相机请求管理器）"
+    - path: "/dev/video1"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cam_sync（同步/围栏）"
+    - path: "/dev/video32, /dev/video33"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "未命名视频节点（cvp/捕获相关），名称为空"
+    - path: "/dev/media0, /dev/media1"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "media 控制器"
+    - path: "/dev/cvp"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cvp 视频处理"
+    - path: "/dev/ccid_bulk, /dev/ccid_ctrl"
+      selinux_context: "u:object_r:device:s0"
+      note: "CCID 读卡器/辅助通道"
+    - path: "/dev/v4l-subdev0"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cam-cpas"
+    - path: "/dev/v4l-subdev1"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cam-isp"
+    - path: "/dev/v4l-subdev2..7"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "6x cam-csiphy-driver（CSI PHY）"
+    - path: "/dev/v4l-subdev8"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cam-actuator-driver（对焦马达）"
+    - path: "/dev/v4l-subdev9..12"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "4x cam-sensor-driver；slot0 id 0x0582(0x20) / slot1 0x0596(0x20) / slot2 0x885a(0x6c) / slot3 0x02e0(0x6e)"
+    - path: "/dev/v4l-subdev13..16"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "4x cam-eeprom（传感器 OTP 校准 EEPROM）"
+    - path: "/dev/v4l-subdev17..19"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "3x cam-flash-dev（补光灯/闪光灯）"
+    - path: "/dev/v4l-subdev20"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cam-icp（ISP 后处理）"
+    - path: "/dev/v4l-subdev21"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cam-jpeg（JPEG 编码）"
+    - path: "/dev/v4l-subdev22"
+      selinux_context: "u:object_r:video_device:s0"
+      note: "cam-fd（人脸检测）"
   absent:
     - "/dev/dma_heap"                 # 不存在；分配走 /dev/ion
     - "/dev/ion 之外的其他 dma-buf 堆节点"
