@@ -47,6 +47,7 @@
 - `profiles/xiaomi/munch/viewport/munch_vp_proto.h`：提取参照 AVP4/ATCH/DJMD/AVSY/DJSC 契约，面板按本机 1080×2400 / stride 4352 / 120Hz 8.333ms 落定；帧消息 72B、触摸帧 32B、BH 56B、VSync SHM 64B、sidecar 帧头 24B。
 - `viewport/munch_vp_selftest.c` + 静态 aarch64 ELF `tools/munch_vp_selftest`：qemu 下 20 项检查全 PASS（尺寸/偏移、DJMD pack/extract 往返、SCM_RIGHTS 帧收发、VSync 发布计数）；已纳入 `build-bsp-tools.sh --clean` 一键闸门。
 - 分配器裁剪：本机无 `/dev/dma_heap`，帧槽位先走 `/dev/ion`，其次 memfd 兜底；首期 LINEAR（drm8 已验证），AFBC 白名单对接时按本机 DPU/gralloc 复核。
+- G4 宿主桥落地设计：`viewport/ROUTE1-G4-BRIDGE.md`（线程模型、4 槽生命周期、复用 hybris 已验证 mp_* DRM 层、VSync SHM/触摸回灌、离线可编 vs 必须上机边界、风险待办）。
 - 未上机：视口桥本体（G4）、宿主桥 OH native 子集 dlopen（G5）；HAP/ETS 消费侧仍缺 OH 工具链。
 
 ## 容器根盘 APEX/linkerconfig 引导映射（对照 `anco_early_setup.c`，离线分析）
@@ -66,11 +67,12 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261222 第六轮，当前基线）
-- `route1-src-20261222.tar.gz`（202411B，63 文件），sha256 `ae81c66c52727d20093f32ff297de12269df7aab6529872a18247e807db9e1ef`
-- 包：https://aka.doubaocdn.com/s/pTUxAb7YMa ；校验：https://aka.doubaocdn.com/s/rp8eWJPJBu
-- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
+## 源码快照（20261222 第七轮，当前基线）
+- `route1-src-20261222.tar.gz`（205824B，64 文件），sha256 `e8099a42026ac4d7e8a11f244a0711b2eb7aa2e83fb3b00d21703eac1fdcd250`
+- 包：https://aka.doubaocdn.com/s/TF4yllfLpI ；校验：https://aka.doubaocdn.com/s/EUyXJk9Hwt
+- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测+G4 桥设计、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
+- 第六轮基线（已被取代）：202411B/63 文件，sha `ae81c66c52727d20093f32ff297de12269df7aab6529872a18247e807db9e1ef`，包 `https://aka.doubaocdn.com/s/pTUxAb7YMa`。
 - 第五轮基线（已被取代）：201091B/63 文件，sha `5dcb217d664341fbcac295ae2406186bf534f3faaf18aa1987a9cc54436c243d`。
 
 ## 硬约束
