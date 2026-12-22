@@ -1,0 +1,88 @@
+# PaeoniaOS Declarative Device Porting Recipe — Redmi K40S (munch / SM8250-AC)
+# 参照 builder/examples/dijun-reference.yaml 与 schemas/device.schema.json 起草。
+# 标 [TBD] 的字段需手机在线采集或内核/编译阶段确认；已知事实来自真机 getprop / 探针。
+# SPDX-License-Identifier: Apache-2.0
+schema_version: "1.0"
+
+device:
+  vendor: "Xiaomi"
+  model: "Redmi K40S"
+  codename: "munch"
+  model_number: "22021211RC"
+  form_factor: "phone"
+  arch: "arm64"
+
+soc:
+  family: "qualcomm-kona"
+  cpu_clusters: "1x Cortex-A77 @2.96GHz + 3x Cortex-A77 + 4x Cortex-A55 (SM8250-AC, 骁龙 870)"
+  bsp_repo: "PaeoniaOS-Devices/xiaomi-munch-bsp"   # [TBD] 待新建，对应本机 build/bsp-munch 骨架
+  bsp_profile: "xiaomi/munch"
+  kernel_repo: "PaeoniaOS-Devices/xiaomi-munch-kernel" # [TBD] 另一条 6.6 内核线在 kbuild/linux-6.6.y
+
+compatibility:
+  core_min_version: "0.2.0"
+  builder_min_version: "0.2.0"
+
+engineering_stage: "stage-0"   # 调研拆解 + 特权探针阶段；未到容器骨架编译
+
+bootloader:
+  ab_slots: true
+  target_slot: "b"
+  # unlocked，verifiedbootstate=orange（真机已确认）
+
+kernel:
+  version: "4.19.325-cip131-st15-perf+"  #  stock 内核；6.6.y 为另立移植线
+  branch: "main"
+  tag: "[TBD]"
+  dtbo_target: "[TBD]"
+  lz4p_ultra: false
+  custom_kmods: []   # [TBD]
+
+display:
+  driver: "msm-drm-kona"
+  resolution: "1080x2400"
+  max_refresh_hz: 120   # [TBD] 待在线核对 sysfs/modes
+  ltpo: false
+  dpi: 440              # [TBD]
+  dp_alt_mode: "none"
+
+gpu:
+  hardware: "Adreno 650"
+  primary_engine: "adreno-hybris"
+  tpidr_el0_trampoline: true
+  fallback_mesa_driver: "turnip"
+
+sidecar:
+  enabled: true
+  bionic_api_level: 37    # Android 17 / SDK 37；属性区需对本机 bionic libc 复核
+  services:
+    - "camera_isp"        # [TBD] 按本机 camera daemon 映射
+    - "ril_modem"         # [TBD]
+    - "audio_dsp"        # [TBD]
+
+selinux:
+  target_mode: "permissive-trial"   # [TBD] 先 permissive 跑通，再收 enforcing；参照 dijun day-0 enforcing
+  enforcement_model: "day-0"
+  two_stage_boot_done: false
+  zero_neverallow: true
+
+power:
+  charge_bypass_percent: "[TBD]"
+  standby_cpu_budget_pct: 1.0
+
+safety:
+  oled_bri_zero_guard: true
+  untouched_bootchain_partitions:   # [TBD] 在线核对分区表
+    - "xloader"
+    - "xloader_b"
+
+byof_inputs:
+  zero_remote_blobs: true
+  local_partitions:
+    - "system"
+    - "vendor"
+    - "system_ext"
+    - "product"
+    - "odm"
+    - "modem"
+    - "firmware"
