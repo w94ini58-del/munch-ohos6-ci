@@ -50,6 +50,19 @@ typedef struct {
     munch_vsync_shm_t *shm;   /* 可 NULL：不上发 VSync 相位时跳过 SHM */
 } vp_bridge_t;
 
+/* 宿主域挂钩表：DRM 上屏与触摸注入由真机实现填入；桥核心不直接依赖 DRM/线程。 */
+struct vp_drm_ops {
+    /* dmabuf → PRIME fb；成功写 *fb（fb_id 句柄）返回 0 */
+    int (*import_fd)(int dmabuf_fd, uint32_t w, uint32_t h, uint32_t stride,
+                     uint32_t fmt, uint64_t mod, void **fb);
+    int (*pageflip)(void *fb);
+    int (*wait_flip)(void);
+};
+
+struct vp_touch_ops {
+    int (*inject)(int action, uint32_t x_q16, uint32_t y_q16, uint32_t pressure_q16);
+};
+
 /* 初始化；shm 可为 NULL */
 void vp_bridge_init(vp_bridge_t *br, munch_vsync_shm_t *shm);
 
