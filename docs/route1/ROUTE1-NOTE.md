@@ -58,10 +58,11 @@
 
 ## 第九轮离线落地（2026-12-23，G4 桥核心 + 骨架）
 - 桥核心 `munch_vp_bridge.h/.c`：4 槽状态机（FREE/QUEUED/PRESENTED/RELEASED）、帧校验（尺寸/stride 对齐/format 白名单/LINEAR modifier）、round-robin 分配、丢旧帧保最新、统计计数、VSync SHM 相位发布、触摸帧解码；不依赖 DRM/线程/厂商库。
-- 宿主桥线程骨架 `tools/munch_viewport_bridge.c`：accept/reader/present/touch 四线程 + DRM/触摸 ops 挂钩表；host gcc `-fsyntax-only` 干净。
+- 宿主桥线程骨架 `tools/munch_viewport_bridge.c`：accept/reader/present/touch/vsync 五线程 + DRM/触摸 ops 挂钩表；host gcc `-fsyntax-only` 干净。
+- **Host 侧 VSync 去 OH 化**：参照桥靠 `OH_NativeVSync`（`libnative_vsync.z.so`）驱动 120Hz 相位；本骨架改由纯 POSIX 定时器线程（真机可换 DRM vblank wait）发布 SHM，host 桥不再 `dlopen` 任何 OH native 库。
 - 自测追加 16 项桥核心检查（分配/占满/四类非法帧拒绝/丢旧计数/上屏发布/释放复用/触摸解码/坏 magic），闸门 **36 项 0 失败**；桥核心已与 selftest 链接进 `build-bsp-tools.sh` 一键闸门。
 - 未上机：socket accept 实战、SCM_RIGHTS 真机收发、fence wait、PRIME 导入、pageflip、uinput 注入；这些在宿主域对接 drm8 已验证的 ION/PRIME/KMS 通路时填 ops 表。
-- 硬阻塞不变：G5 OH native 子集 + HAP/ETS 工具链未就绪前，桥只能到"接收外部注入帧并上屏"的桩阶段。
+- 硬阻塞：消费侧 HAP/ETS 工具链 + OH NDK + 供体 `.z.so` 未就绪前，桥只能到"接收外部注入帧并上屏"的桩阶段；host 桥本身已不依赖 OH native。
 
 ## 容器根盘 APEX/linkerconfig 引导映射（对照 `anco_early_setup.c`，离线分析）
 - 静态 APEX：参照 `/system/apex_static/<mod>` → `/apex/<mod>`（bind+remount ro，失败回退 symlink）；munch 把 runtime/art/compos/media/npumanager/uwb/virt/vndk 等抽成静态目录或 erofs 微镜像进 sidecar 根盘。
@@ -73,17 +74,17 @@
 2. 去掉 BPF_CGROUP_DEVICE 守卫，节点控制靠权限位 + SELinux。
 3. 存储桥用 MS_BIND/普通 fuse；属性区 magic/version 已对本机 A17 bionic 复核一致。
 4. pivot_root 不可用 → 切根回退 chroot + MS_BIND 层叠。
-5. G1 权限通道已通；剩余硬阻塞是 G5（OH native 子集 + HAP 工具链）与 G4（视口桥对接已通 ION/PRIME/KMS scan-out）。
+5. G1 权限通道已通；剩余硬阻塞是 G5（OH NDK + 供体 .z.so + HAP/ETS 工具链）与 G4（视口桥对接已通 ION/PRIME/KMS scan-out）。
 
-## 第二轮精读补充
-- 宿主桥自身就要 `dlopen(libnative_vsync.z.so)`：G5 的 OH native 子集是宿主桥前置。
+## 第二轮精读补充（已修订）
+- 参照桥宿主侧原需 `dlopen(libnative_vsync.z.so)` 取 OH_NativeVSync；**本 munch 落地已剥离该依赖**，VSync 相位由定时器/vblank 兜底，G5 不再把宿主桥 native 库列为前置。
 - 帧通路：宿主 4 槽 DMA-BUF+acquire_fence → viewport.sock；HAP napi 收帧封 56B BufferHandle(`DJMD`) 进 OHNativeWindow。
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
 ## 源码快照（20261223 第九轮，当前基线）
-- `route1-src-20261223.tar.gz`（212659B，67 文件），sha256 `23e266423587d90531ef8d117b1a353d8406c8bd357813034a089b58086383b5`
-- 包：https://aka.doubaocdn.com/s/RC4Cy9fe3B ；校验：https://aka.doubaocdn.com/s/PODhup8wGp
+- `route1-src-20261223.tar.gz`（213230B，67 文件），sha256 `2462a2f769eec121f709950ba584391ba90879ea269158771422dea9ba2dcf6d`
+- 包：https://aka.doubaocdn.com/s/fZUbUUUe5b ；校验：https://aka.doubaocdn.com/s/SKdOBaNUod
 - 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测+桥核心+G4 桥设计、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar/宿主桥骨架源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
 - 第八轮基线（已被取代）：207278B/64 文件，sha `fc1da5a1f31b6773bf2e9532d7740be06e708616844d105caf01306682484dc0`，包 `https://aka.doubaocdn.com/s/xJgsM6eMEI`。
