@@ -26,8 +26,19 @@ PaeoniaOS 不是独立 OS：OH 运行时跑在 Android 容器内，由仍在运�
 - 路线 3（CPU 软件渲染 + 已通的 DRM scan-out）：喂 CPU 合成帧可显示静态/动画 UI，
   无硬件加速。
 
+## 源码快照（2026-12-22）
+- 完整源码快照（49 文件，含 munch 定制 .c/.h、覆盖头、脚本、清单、重建说明 REBUILD.md）：
+  CDN `https://aka.doubaocdn.com/s/uf14CYYl9h`
+  sha256 `f3d6018df8e7c63ac24ff496f975440f2ea2a7b81c51852b0cef7ce4a9751bf5`
+  校验包 `https://aka.doubaocdn.com/s/JcBX23X158`
+- 持久卷正本：`/home/user/harmony-munch/build/hybris-snapshot-20261222/hybris/`
+  与 `/home/user/harmony-munch/build/hybris/`；重建步骤见包内 `REBUILD.md`。
+- 厂商库 devlibs（60 .so / 20M）、kernel.bin、rd-probe 根盘不入 Git，按
+  `manifest/DEVLIB-MANIFEST.txt` 从真机 /vendor 拉取。
+
 ## 镜像 / 日志（CDN 备查）
 - gfx5 `boot-probe-gfx5.img` sha256 `fa2e913a5449…` CDN `yDfbD0NFQp`；
   gfx4 `VcNXkDVvNG`；gfx3 `94uSmiCZ3v`；gfx2 `9zuUDUWi0V`；gfx1 `6qMYZrPLrS`。
 - 源码 / 对象 / 工具链持久卷：`/home/user/harmony-munch/{toolchain,hdr,build/hybris}`。
-  大 `.c` 受 MCP 内联 3–4KB 限制未入库，以持久卷为准。
+  超大 `.c`（gfx-selftest 133K、shim 40K、shim_try 37K、probe-init 22K、probe-gfx 19K、
+  munch_gfx 13.7K、munch_drm_present 13.1K、preflight 20K）以快照包为准，未逐文件入库。
