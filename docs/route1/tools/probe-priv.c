@@ -15,6 +15,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
@@ -23,9 +24,11 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
+#include <sys/xattr.h>
 #include <linux/capability.h>
 #include <unistd.h>
 
@@ -74,6 +77,34 @@ static int check_binderfs(void) {
     report("mount_binderfs", rc);
     if (rc == 0) umount2(mp, UMOUNT_NOFOLLOW);
     return rc == 0 ? 0 : -1;
+}
+
+/* 3b) 私有 binderfs 节点枚举：rdev / 权限位 / SELinux 类型（getxattr security.selinux） */
+static int check_binderfs_nodes(void) {
+    char mp[256]; snprintf(mp, sizeof(mp), "%s/binderp", g_tmpdir);
+    mkdir(g_tmpdir, 0755); mkdir(mp, 0755);
+    int rc = mount("binder", mp, "binder", 0, NULL);
+    report("mount_binderfs_private", rc);
+    if (rc != 0) return -1;
+    DIR *d = opendir(mp);
+    if (d == NULL) { umount2(mp, UMOUNT_NOFOLLOW); rmdir(mp); return -1; }
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (de->d_name[0] == '.') continue;
+        char path[320]; snprintf(path, sizeof(path), "%s/%s", mp, de->d_name);
+        struct stat st;
+        if (lstat(path, &st) != 0) continue;
+        char ctx[128];
+        ssize_t cx = getxattr(path, "security.selinux", ctx, sizeof(ctx) - 1);
+        if (cx > 0) ctx[cx - 1] = 0; else ctx[0] = 0;
+        printf("{\"op\":\"binderfs_node\",\"name\":\"%s\",\"rdev\":%u,%u,\"mode\":%o,\"selinux\":\"%s\"}\n",
+               de->d_name, major(st.st_rdev), minor(st.st_rdev), st.st_mode & 0777, ctx);
+    }
+    closedir(d);
+    fflush(stdout);
+    umount2(mp, UMOUNT_NOFOLLOW);
+    rmdir(mp);
+    return 0;
 }
 
 /* 4) bind-mount + pivot_root 可行性 */
@@ -149,6 +180,7 @@ static const struct { const char *tag; check_fn fn; } checks[] = {
     {"unshare_newpid",f_newpid},
     {"unshare_newuser",f_newuser},
     {"binderfs",      check_binderfs},
+    {"binderfs_nodes",check_binderfs_nodes},
     {"bind_pivot",    check_bind_pivot},
     {"cgroup2",       check_cgroup2},
     {"chown",         check_chown},
