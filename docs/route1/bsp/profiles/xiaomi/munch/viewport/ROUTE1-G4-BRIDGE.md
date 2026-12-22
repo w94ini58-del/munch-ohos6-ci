@@ -9,7 +9,7 @@
 
 - **宿主（Android 侧，本桥运行域）**：持有 DRM master、EGL/gralloc、KGSL；接收 sidecar 经
   `viewport.sock` 发来的帧 dmabuf + acquire_fence，完成 PRIME 导入、pageflip、VSync 相位发布；
-  触摸回灌经 `/dev/uinput`。宿主桥本身仍需 `dlopen(libnative_vsync.z.so)`（OH native 子集，G5 前置）。
+  触摸回灌经 `/dev/uinput`。VSync 相位由纯 POSIX 定时器（或 DRM vblank）兜底发布，host 桥不 `dlopen` OH native 库。
 - **sidecar（OH 运行时）**：合成 OH 画面进 4 槽之一，封 56B BufferHandle(`DJMD`) 与 72B
   `munch_vp_wire_msg_t`，SCM_RIGHTS 传 fd；订阅 VSync SHM 相位；触摸事件经 `viewport_touch.sock` 上行。
 - **不复用**：裸 PID1 直开 kgsl + 厂商 EGL 那条线（五轮真机判死，见 STATUS S.17）。GPU 上电/EGL 全在宿主完成。
@@ -23,6 +23,7 @@
 | 帧接收工作池（≥2） | `recvmsg` 收 72B 帧头 + SCM_RIGHTS fd；校验 magic/尺寸/维度；槽位登记 | `recvmsg` |
 | present 线程（单条，串行 flip） | fence wait（`MUNCH_VP_FENCE_MAX_WAIT_MS=2000`）→ `mp_import`（缓存 fb）→ `mp_pageflip` → `mp_wait_flip`；更新 VSync SHM `host_publish_cnt`/`hw_vsync_ts_ns` | WAIT_VBLANK |
 | touch 读线程 | `viewport_touch.sock` 收 32B `munch_vp_touch_frame_t`，映射到 uinput 事件注入 | `recvmsg` |
+| vsync 线程 | 纯 POSIX 120Hz 定时器发布 SHM 相位（真机可换 DRM vblank wait） | `clock_nanosleep` |
 
 > 单 present 线程保证 flip 顺序与 OH 提交顺序一致；工作池只做解析/入队，不直接碰 DRM。
 
@@ -63,6 +64,7 @@
 - 宿主 present 线程每 flip 成功一次：`atomic` 写 `hw_vsync_ts_ns`、`host_publish_cnt++`、`seq` 奇偶翻写。
 - 周期 `period_ns = MUNCH_HOST_HW_VSYNC_NS = 8,333,333`（120Hz）；sidecar 读相位调度合成，不反向控制宿主。
 - SHM 落点 `MUNCH_VSYNC_SHM_HOST_PATH`；初始化在 main 阶段，magic `AVSY` 校验。
+- 定时器线程独立维持 120Hz 节拍；host 侧不依赖 `libnative_vsync.z.so`。
 
 ## 6. 触摸回灌路径
 
@@ -86,7 +88,8 @@
 - **AFBC modifier**：首期 LINEAR 通路上屏；AFBC 白名单须对接时 `drmModeGetFormat`/gralloc 复核，离线不臆造。
 - **fence 来源**：sidecar 合成 fence 是否可直接作为 acquire_fence 传宿主，需上机核对同步语义；先按有 fence 等待、无 fence 直通两条分支写。
 - **双缓冲/撕裂**：单 present 线程串行 flip；若 OH 提交快于 vblank，队列积压时丢旧帧保最新帧（`QUEUED` 槽位被新帧覆盖即丢弃旧帧）。
-- **G5 硬阻塞**：宿主桥 `dlopen(libnative_vsync.z.so)` 与 OH HAP/ETS 消费侧工具链未就绪前，桥只能跑到"接收外部注入帧并上屏"的桩阶段，不能端到端跑 OH 合成。
+- **G5 硬阻塞**：消费侧（HAP napi）依赖 OH NDK 头（`ace/xcomponent`、`napi`、`native_buffer`、`native_window`）与 OHNativeWindow/BufferHandle 运行时 `.z.so`；工具链与供体库未就绪前，桥只能跑到"接收外部注入帧并上屏"的桩阶段，不能端到端跑 OH 合成。
+- **Host 侧 OH 依赖已剥离**：参照桥靠 `OH_NativeVSync`（`libnative_vsync.z.so`）驱动 120Hz 相位；本骨架改由纯 POSIX 定时器线程（真机可换 DRM vblank wait）发布 SHM，host 桥不再 `dlopen` 任何 OH native 库。
 - **SELinux**：桥服务域需在 CIL 占位里 `allow` `graphics_device`/`uhid_device`/`drm_device`；当前先 permissive 跑通再收 enforcing。
 
 ## 9. 落地进度（2026-12-23 离线）
@@ -94,8 +97,8 @@
 | 模块 | 文件 | 状态 |
 |---|---|---|
 | 桥核心（状态机/校验/分配/丢旧/计数/VSync/触摸解码） | `munch_vp_bridge.h`、`munch_vp_bridge.c` | ✅ 离线编译 + 自测通过 |
-| 宿主桥线程骨架（accept/reader/present/touch）+ DRM/触摸 ops 挂钩表 | `tools/munch_viewport_bridge.c` | ✅ host gcc `-fsyntax-only` 干净；DRM/uinput 实现留上机 |
+| 宿主桥线程骨架（accept/reader/present/touch/vsync）+ DRM/触摸 ops 挂钩表 | `tools/munch_viewport_bridge.c` | ✅ host gcc `-fsyntax-only` 干净；VSync 定时器兜底（去 OH 化）；DRM/uinput 实现留上机 |
 | 协议契约 / 自测 | `munch_vp_proto.h`、`munch_vp_selftest.c` | ✅ 闸门 36 项自测 0 失败（含 16 项桥核心检查） |
 
 **尚未上机**：socket accept 实战、SCM_RIGHTS 真机收发、fence wait、PRIME 导入、pageflip、uinput 注入；这些在宿主域对接 drm8 已验证的 ION/PRIME/KMS 通路时填 ops 表。
-**硬阻塞不变**：G5 OH native 子集 + HAP/ETS 工具链未就绪前，桥只能到"接收外部注入帧并上屏"的桩阶段。
+**硬阻塞不变**：消费侧 HAP/ETS 工具链 + OH NDK + 供体 `.z.so` 未就绪前，桥只能到"接收外部注入帧并上屏"的桩阶段；host 桥本身已不依赖 OH native 库。
