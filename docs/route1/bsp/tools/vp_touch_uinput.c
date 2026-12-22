@@ -97,7 +97,8 @@ static int uinput_inject(int action, uint32_t x_q16, uint32_t y_q16, uint32_t pr
 
     x = clamp_pix((int32_t)(x_q16 >> 16), MUNCH_DISP_WIDTH);
     y = clamp_pix((int32_t)(y_q16 >> 16), MUNCH_DISP_HEIGHT);
-    pr = (int32_t)(pressure_q16 >> 16);
+    /* 压力 Q16（0..1 ×65536）→ 0..1024：缩放 6 位（65536/1024=64） */
+    pr = (int32_t)(pressure_q16 >> 6);
     if (pr < 0) pr = 0;
     if (pr > 1024) pr = 1024;
     if (pr == 0) pr = 512;
