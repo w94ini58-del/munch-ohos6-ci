@@ -19,12 +19,14 @@ B=/home/user/harmony-munch
 HB=$B/paeonia-core/hybris-bridge
 H=$B/build/hybris
 DEV=$H/devlibs
+# devlibs 按 Android 根目录镜像布局（system/lib64、vendor/lib64、vendor/lib64/egl、vendor/lib64/hw）
+DEV_GLES=$DEV/vendor/lib64/egl/libGLESv2_adreno.so
 GCC=aarch64-linux-gnu-gcc
 
 bash "$B/toolchain/setup-env.sh" >/dev/null
 
 [ -d "$HB" ] || { echo "致命：缺 PaeoniaOS 检出 $HB"; exit 1; }
-[ -f "$DEV/libGLESv2_adreno.so" ] || { echo "致命：缺设备库 $DEV/libGLESv2_adreno.so（adb pull /vendor/lib64/egl/）"; exit 1; }
+[ -f "$DEV_GLES" ] || { echo "致命：缺设备库 $DEV_GLES（adb pull /vendor/lib64/egl/）"; exit 1; }
 
 if [ "${1:-}" = "--clean" ]; then
   echo "[1/5] 清理"
@@ -37,7 +39,7 @@ mkdir -p include src
 
 # ---- 符号表：由设备真实库现算 ----
 echo "[2/5] 由设备库生成 GLES 符号表"
-python3 gen_gles_syms_munch.py --gles "$DEV/libGLESv2_adreno.so" \
+python3 gen_gles_syms_munch.py --gles "$DEV_GLES" \
   --out-inc dijun_gles_syms.inc --out-asm dijun_gles_dual_entry_aarch64.S
 SYM_N=$(sed -n 's/^#define DIJUN_GLES_GENERATED_SYM_COUNT \([0-9]*\)U/\1/p' dijun_gles_syms.inc)
 echo "      符号数 $SYM_N"
@@ -104,7 +106,7 @@ def und(p):
     o=subprocess.run(["nm","-D","--undefined-only",str(p)],capture_output=True,text=True).stdout
     return {ln.split()[-1].split("@")[0] for ln in o.splitlines() if ln.strip()}
 pool=set()
-for p in DEV.glob("*.so"): pool|=defs(p)
+for p in DEV.rglob("*.so"): pool|=defs(p)
 u=und(H/"libdijun_hybris.so")
 MUSL={"__errno_location","__getauxval","sigsetjmp","__sigsetjmp","dlopen","dlsym","dlclose","pthread_create"}
 ok=[s for s in u if s in pool or s in MUSL]
