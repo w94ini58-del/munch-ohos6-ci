@@ -1,4 +1,4 @@
-# 路线 1：容器套 Android —— munch 进展记录（2026-12-22）
+# 路线 1：容器套 Android —— munch 进展记录（2026-12-23）
 
 ## 选型
 复核三条路线后，用户选定 **路线 1**：保留可运行的 Android 宿主，OH 运行时作 sidecar/容器启动，
@@ -55,7 +55,13 @@
 - `viewport/munch_vp_selftest.c` + 静态 aarch64 ELF `tools/munch_vp_selftest`：qemu 下 20 项检查全 PASS（尺寸/偏移、DJMD pack/extract 往返、SCM_RIGHTS 帧收发、VSync 发布计数）；已纳入 `build-bsp-tools.sh --clean` 一键闸门。
 - 分配器裁剪：本机无 `/dev/dma_heap`，帧槽位先走 `/dev/ion`，其次 memfd 兜底；首期 LINEAR（drm8 已验证），AFBC 白名单对接时按本机 DPU/gralloc 复核。
 - G4 宿主桥落地设计：`viewport/ROUTE1-G4-BRIDGE.md`（线程模型、4 槽生命周期、复用 hybris 已验证 mp_* DRM 层、VSync SHM/触摸回灌、离线可编 vs 必须上机边界、风险待办）。
-- 未上机：视口桥本体（G4）、宿主桥 OH native 子集 dlopen（G5）；HAP/ETS 消费侧仍缺 OH 工具链。
+
+## 第九轮离线落地（2026-12-23，G4 桥核心 + 骨架）
+- 桥核心 `munch_vp_bridge.h/.c`：4 槽状态机（FREE/QUEUED/PRESENTED/RELEASED）、帧校验（尺寸/stride 对齐/format 白名单/LINEAR modifier）、round-robin 分配、丢旧帧保最新、统计计数、VSync SHM 相位发布、触摸帧解码；不依赖 DRM/线程/厂商库。
+- 宿主桥线程骨架 `tools/munch_viewport_bridge.c`：accept/reader/present/touch 四线程 + DRM/触摸 ops 挂钩表；host gcc `-fsyntax-only` 干净。
+- 自测追加 16 项桥核心检查（分配/占满/四类非法帧拒绝/丢旧计数/上屏发布/释放复用/触摸解码/坏 magic），闸门 **36 项 0 失败**；桥核心已与 selftest 链接进 `build-bsp-tools.sh` 一键闸门。
+- 未上机：socket accept 实战、SCM_RIGHTS 真机收发、fence wait、PRIME 导入、pageflip、uinput 注入；这些在宿主域对接 drm8 已验证的 ION/PRIME/KMS 通路时填 ops 表。
+- 硬阻塞不变：G5 OH native 子集 + HAP/ETS 工具链未就绪前，桥只能到"接收外部注入帧并上屏"的桩阶段。
 
 ## 容器根盘 APEX/linkerconfig 引导映射（对照 `anco_early_setup.c`，离线分析）
 - 静态 APEX：参照 `/system/apex_static/<mod>` → `/apex/<mod>`（bind+remount ro，失败回退 symlink）；munch 把 runtime/art/compos/media/npumanager/uwb/virt/vndk 等抽成静态目录或 erofs 微镜像进 sidecar 根盘。
@@ -75,13 +81,13 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261222 第八轮，当前基线）
-- `route1-src-20261222.tar.gz`（207278B，64 文件），sha256 `fc1da5a1f31b6773bf2e9532d7740be06e708616844d105caf01306682484dc0`
-- 包：https://aka.doubaocdn.com/s/xJgsM6eMEI ；校验：https://aka.doubaocdn.com/s/D9OGUyrIRb
-- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测+G4 桥设计、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
+## 源码快照（20261223 第九轮，当前基线）
+- `route1-src-20261223.tar.gz`（212659B，67 文件），sha256 `23e266423587d90531ef8d117b1a353d8406c8bd357813034a089b58086383b5`
+- 包：https://aka.doubaocdn.com/s/RC4Cy9fe3B ；校验：https://aka.doubaocdn.com/s/PODhup8wGp
+- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测+桥核心+G4 桥设计、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar/宿主桥骨架源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
+- 第八轮基线（已被取代）：207278B/64 文件，sha `fc1da5a1f31b6773bf2e9532d7740be06e708616844d105caf01306682484dc0`，包 `https://aka.doubaocdn.com/s/xJgsM6eMEI`。
 - 第七轮基线（已被取代）：205824B/64 文件，sha `e8099a42026ac4d7e8a11f244a0711b2eb7aa2e83fb3b00d21703eac1fdcd250`，包 `https://aka.doubaocdn.com/s/TF4yllfLpI`。
-- 第六轮基线（已被取代）：202411B/63 文件，sha `ae81c66c52727d20093f32ff297de12269df7aab6529872a18247e807db9e1ef`，包 `https://aka.doubaocdn.com/s/pTUxAb7YMa`。
 
 ## 硬约束
 不回退 A14/A15 LineageOS/crDroid；不走 GSI/DSU；不用双槽 B 位或覆盖替换；
