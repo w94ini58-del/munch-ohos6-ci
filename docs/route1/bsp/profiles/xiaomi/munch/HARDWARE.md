@@ -1,6 +1,6 @@
 # munch（Redmi K40S）硬件矩阵 — R1 sidecar 路线
 
-> 事实来源：2026-12-22 真机 Magisk root 在线探针 + `getprop` + drm8/gfx 系列上机记录。
+> 事实来源：2026-12-22 真机 Magisk root 在线探针 + `getprop` + `dumpsys` + drm8/gfx 系列上机记录。
 > 状态标注：**实测**＝已在本机真机/离线门禁中确认；**TBD**＝需手机在线采集或编译阶段确认。
 > 参照 dijun（XRING O1 / 6.18.67 + 自写全套内核驱动）是另一档；本表只列 munch 现有 Android 宿主上的可用事实。
 
@@ -9,11 +9,11 @@
 | 子系统 | 事实 | 状态 | 备注 |
 |---|---|---|---|
 | 设备 | Redmi K40S，codename `munch`，型号 `22021211RC`，SN `21181a0d` | 实测 | 平台 `kona`，arm64-v8a |
-| SoC | Qualcomm SM8250-AC，骁龙 870（kona） | 实测 | 骁龙 870 量产平台 |
-| CPU | 1× Cortex-A77 @2.96GHz + 3× Cortex-A77 @2.42GHz + 4× Cortex-A55 @1.80GHz | TBD | 频率以 `/proc/cpuinfo` 在线复核 |
+| SoC | Qualcomm SM8250-AC，骁龙 870（kona） | 实测 | `ro.board.platform=kona`，`ro.soc.model=SM8250` |
+| CPU | 1× Cortex-A77 @2.96GHz（cpu7）+ 3× Cortex-A77 @2.42GHz（cpu4-6）+ 4× Cortex-A55 @1.80GHz（cpu0-3） | 实测 | cpufreq 三档 max：cpu0 1804800、cpu4 2419200、cpu7 3187200；governor schedutil |
 | 出厂系统 | HyperOS `OS4.0.31.0.XEOCNXM`，Android 17（SDK 37），release-keys | 实测 | `ro.debuggable=0`，`ro.secure=1`，SELinux **Enforcing** |
 | 内核 | `4.19.325-cip135-st19-Extreme++Gaming-HyperOS-BMW-gfcf366797808` | 实测 | 厂商/定制内核；另立 6.6 mainline 备胎线（kbuild/），未亮屏 |
-| 根权限 | Magisk root，`u:r:magisk:s0`，CapEff `0x1ffffffffff` | 实测 | 含 SYS_ADMIN/CHROOT/CHOWN/MKNOD/SETUID/PTRACE；**CAP_BPF(39) 未置** |
+| 根权限 | Magisk root，`u:r:magisk:s0`，`uid=0/gid=0`，CapEff `0x1ffffffffff` | 实测 | 含 SYS_ADMIN/CHROOT/CHOWN/MKNOD/SETUID/PTRACE；**CAP_BPF(39) 未置** |
 | Bootloader | unlocked，`verifiedbootstate=orange`，A/B 槽 | 实测 | 探针一律 `fastboot boot` 临时引导，不写原厂分区 |
 
 ## 2. 命名空间 / 内核能力（G1 判定，root 下实测）
@@ -24,7 +24,7 @@
 | `unshare(CLONE_NEWNET)` | OK | 新网络命名空间可用（可选） |
 | `unshare(CLONE_NEWUTS)` | OK | UTS 命名空间可用 |
 | `unshare(CLONE_NEWUSER)` | **EINVAL**，`CONFIG_USER_NS` off | 不能建用户命名空间 |
-| `unshare(CLONE_NEWPID)` | **EINVAL**，`CONFIG_PID_NS` off | 不能建 PID 命名空间 → 放弃完整 PID1 容器形态 |
+| `unshare(CLONE_NEWPID)` | **EINVAL**，`CONFIG_PID_NS` off | 不能建 PID 命名空间 → 放弃完整 PID1 容器形态，改 sidecar 模型 |
 | binderfs 挂载 | OK（`CONFIG_ANDROID_BINDERFS=y`） | 私有 binderfs 可建节点 |
 | bind-mount | OK | 目录绑定挂载可用（存储桥主路径） |
 | cgroup2 freezer | OK | `/sys/fs/cgroup`，`cgroup.freeze` 可写，熄屏冻结可用 |
@@ -37,35 +37,57 @@
 
 | 子系统 | 事实 | 节点 / 驱动 | 状态 | 备注 |
 |---|---|---|---|---|
-| GPU | Adreno 650（kona） | `/dev/kgsl-3d0`，system 666；kgsl 厂商驱动 | 实测 | 宿主 shell 内 `eglInitialize=1`，`GL_RENDERER=Adreno 650` |
+| GPU | Adreno 650（kona） | `/dev/kgsl-3d0`，system:system 503,0，666；kgsl 厂商驱动 | 实测 | 宿主 shell 内 `eglInitialize=1`，`GL_RENDERER=Adreno 650` |
 | GPU 裸 PID1 路径 | 裸 initramfs PID1 内 open kgsl **ETIMEDOUT(110)**，连带 EGL_BAD_ALLOC | — | 实测（死路） | 缺整条厂商 GPU 上电链路；该直开线已判死，不再回头 |
-| 显示 DRM | 1080×2400，msm-drm-kona | `/dev/dri/card0`、`/dev/dri/renderD128`，graphics 666 | 实测 | drm8 链路 PASS：ION dma-buf→PRIME→ADDFB2→SETCRTC→PAGE_FLIP→WAIT_VBLANK，屏上七彩色带+顶部渐变 |
-| 刷新 / DPI | 120Hz 候选、dpi 440 候选 | sysfs modes | TBD | 在线核对 `drm` connector modes / 密度 |
+| 显示 DRM | 1080×2400，msm-drm-kona | `/dev/dri/card0`（226,0）、`/dev/dri/renderD128`（226,128），root:graphics 666 | 实测 | drm8 链路 PASS：ION dma-buf→PRIME→ADDFB2→SETCRTC→PAGE_FLIP→WAIT_VBLANK，屏上七彩色带+顶部渐变 |
+| 分辨率 / DPI | 1080×2400；density 440（2.75），物理 xDpi 394.705 / yDpi 394.307 | `dumpsys display` | 实测 | density 440；物理密度约 395 dpi |
+| 刷新率 | 60 / 90 / 120 Hz，默认 mode2 120Hz | 三 mode（1=60, 2=120, 3=90） | 实测 | HDR 类型 2/3/4；max luminance 420 nits |
+| 挖孔 / 圆角 | 顶部居中挖孔，top inset 80px（x 513–567，宽 54px）；圆角半径 106px | DisplayCutout | 实测 | 挖孔居中，与屏摄一致 |
 | DMA-BUF 分配 | ION 为主，无 dma_heap | `/dev/ion` | 实测 | 视口桥帧槽位先对齐 ION/PRIME，不依赖 dma_heap |
-| 触摸回灌 | `/dev/uinput` | TBD | TBD | 参照视口桥经 `viewport_touch.sock` 回灌；节点路径在线采集 |
+| 触摸回灌 | `/dev/uinput`，uhid:uhid 10,223，0660 | `uhid_device` | 实测节点 | 参照视口桥经 `viewport_touch.sock` 回灌 |
 
-## 4. 调制解调 / 连接 / 外设（TBD 待在线采集）
+### 3.1 节点 SELinux 上下文（`ls -Z` 实测，2026-12-22）
 
-> 下列子系统在 R1 首期不要求 OH 直驱，先由 Android 宿主管；表格记录后续 sidecar 桥接要映射的节点/守护进程。
+| 节点 | object_r 类型 |
+|---|---|
+| `/dev/ion` | `ion_device` |
+| `/dev/kgsl-3d0` | `gpu_device` |
+| `/dev/dri/card0`、`/dev/dri/renderD128` | `graphics_device` |
+| `/dev/uinput` | `uhid_device` |
+| `/dev/fuse` | `fuse_device` |
+| `/dev/goodix_fp` | `fingerprint_device` |
+| `/dev/nq-nci` | `nfc_device` |
+| `/dev/sensors` | `sensors_device` |
+| `/dev/adsprpc-smd` | `vendor_qdsp_device` |
+| `/dev/ipa` | `vendor_ipa_dev` |
 
-| 子系统 | 平台事实（kona 典型） | 节点 / 守护进程 | 状态 | 备注 |
+> sidecar CIL 占位规则按上述既有类型对齐；自研服务域 `munch_sidecar_init/viewport_bridge/freezer_daemon` 需在 BSP 注册时显式 `allow` 对应设备类型。
+
+## 4. 调制解调 / 连接 / 外设（2026-12-22 在线回填）
+
+> R1 首期 OH 不直驱下列子系统，先由 Android 宿主管；表格记录后续 sidecar 桥接要映射的节点/守护进程。
+
+| 子系统 | 平台事实 | 节点 / 守护进程（ps 实测） | 状态 | 备注 |
 |---|---|---|---|---|
-| Modem / RIL | Qualcomm modem（Q6 固件在 modem 分区） | TBD：`/dev/qemu_bus`/高通中继、ril-daemon | TBD | sidecar 服务清单 `ril_modem` 待按本机 daemon 映射 |
-| 相机 | Qualcomm ISP（msm_camera） | TBD：`/dev/kmsg-cam`/cam 节点、cameraserver | TBD | 首期借宿主相机；NV12 DMA-BUF 按需桥接 |
-| 音频 | QDSP6 / ADSP（audio DSP） | TBD：`/dev/adsp`、audio HAL、audio_policy_config | TBD | sidecar 音频桥参照 `audio-bt-dac` 骨架 |
-| WiFi / 蓝牙 | Qualcomm WCN6850（kona 平台） | TBD：wlan/BT 固件节点、`wpa_supplicant`/`bluetooth` | TBD | 在线核对固件目录与固件名 |
-| NFC | munch 是否带 NFC 待核 | TBD | TBD | 部分 K40S 批次无 NFC，先在线 `getprop`/节点确认 |
-| 指纹 | 侧边电容指纹（kona 典型） | TBD：`/dev/fp*`/goodix/goodix 驱动 | TBD | 首期不接入 OH |
-| 传感器 | 加速度/陀螺/光线/距离 | TBD：`/dev/sensor*`、sensors HAL | TBD | 在线采集 |
-| USB | dwc3-qcom，gadget/host 双角色 | TBD：`/dev/usb*`、ttyGS0 | TBD | 6.6 备胎线卡在 USB gadget；R1 宿主 USB 不受影响 |
-| 存储 | UFS（kona） | TBD：UFS 设备节点、`/data` f2fs | TBD | `/data` 106G，可用 97G；不重格式化宿主数据分区 |
-| 电源/充电 | Qualcomm PMIC（PM8250） | TBD：charger/fuel-gauge 节点 | TBD | 充电旁路百分比 TBD；首期交宿主电源管理 |
+| Modem / RIL | Qualcomm modem（Q6 固件在 modem 分区） | `qcrild`（×2）；`/dev/ipa`（`vendor_ipa_dev`）；`rmnet_data0..6` + `rmnet_ipa0` + `rmnet_mhi0` | 实测 | 数据通道 IPA；侧车服务 `ril_modem` 映射 qcrild |
+| 相机 | Qualcomm ISP（msm_camera） | `cameraserver`、`android.hardware.camera.provider@2.4-service_64`；`/dev/v4l-subdev0..22`（23 个子设备） | 实测 | 首期借宿主相机；NV12 DMA-BUF 按需桥接；ISP 字符设备名 TBD |
+| 音频 | QDSP6 / ADSP（audio DSP） | `audioserver`、`android.hardware.audio.service`、`adsprpcd`、`uaudio_svc`；`/dev/adsprpc-smd`（`vendor_qdsp_device`） | 实测 | `/proc/asound` 无 ALSA 卡可见；音频经 ADSP 子系统 RPC |
+| WiFi | 接口 `wlan0` + `p2p0` + `wifi-aware0`；驱动 `cnss_pci`（PCIe），`cnss-daemon` running | 芯片型号/固件名 TBD（shell 不可见固件目录与 modalias） | 实测接口/驱动 | kona 平台通常 QCA6390/WCN6855；固件在 modem/multiimg 分区由子系统加载 |
+| 蓝牙 | Qualcomm 控制器，LE Audio SWB，A2DP/HFP/ASHA/BAP 全开 | `bluetooth_a/b` 分区；`btpower`；`bluetooth` 进程 | 实测 | 固件节点随 modem 子系统加载 |
+| NFC | **带 NFC**，NXP NQ 方案 | `/dev/nq-nci`（`nfc_device`）；`nqnfc_2_0_hal_service`（running）；`ro.nfc.port=I2C` | 实测 | 之前“批次无 NFC”猜测已排除；secure NFC 开启 |
+| 指纹 | 屏下 goodix | `/dev/goodix_fp`（`fingerprint_device`）；`ro.boot.fpsensor=goodix`，`ro.hardware.fp.vendor=fpc,goodix` | 实测 | 首期不接入 OH；goodix 驱动 |
+| 传感器 | 加速度/陀螺/光线/距离/皮肤温 | `/dev/sensors`（`sensors_device`）；`dumpsys sensorservice` 117 项条目 | 实测 | sensors HAL 经宿主 |
+| USB | dwc3-qcom，gadget/host 双角色 | `at_usb0/1/2`、`mtp_usb`、`usb-ffs`、`usb_accessory`、`btpower` | 实测 | 6.6 备胎线卡在 USB gadget；R1 走宿主 USB 不受影响 |
+| 存储 | UFS（kona） | UFS 设备节点；`/data` f2fs | 实测 | 分区表与只读保护清单见 device.yaml `safety`；不重格式化宿主数据分区 |
+| 电源/充电 | Qualcomm PMIC PM8250；BQ2597x 双充 | `/sys/class/power_supply/`：`battery`、`bms`、`bq2597x-master`、`bq2597x-slave`、`dc`、`main`、`pc_port`、`usb` | 实测 | 无充电旁路电路；当前电量 100%，温度 16.8°C；首期交宿主电源管理 |
 
 ## 5. 分区与 BYOF 素材（实测）
 
 | 分区 / 素材 | 事实 | 状态 |
 |---|---|---|
 | system / vendor / system_ext / product / odm | erofs 只读挂载 | 实测 |
+| bootchain（绝不下刷） | `xbl_a/b`、`xbl_config_a/b`、`abl_a/b`、`aop_a/b`、`boot_a/b`、`vendor_boot_a/b`、`dtbo_a/b`、`vbmeta_a/b`、`vbmeta_system_a/b`、`devcfg_a/b`、`featenabler_a/b`、`imagefv_a/b`、`cdt`、`ddr`、`metadata` | 实测（by-name） |
+| 只读保护分区 | `persist`、`persistbak`、`modem_a/b`、`modemst1/2`、`keymaster_a/b`、`keystore`、`vm-keystore`、`apdp`、`dip`、`secdata`、`devinfo`、`frp`、`misc`、`cmnlib_a/b`、`cmnlib64_a/b`、`multiimgqti_a/b`、`multiimgoem_a/b`、`oem_misc1`、`countrycode`、`cust` | 实测（by-name） |
 | `/apex` | tmpfs + loop erofs；runtime/art/compos/media/npumanager/uwb/virt/vndk v30/v31 等 | 实测 |
 | bionic libc | `/apex/com.android.runtime/lib64/bionic/libc.so` | 实测；属性区 ABI 须对本机 A17 libc 复核，不套 OS4.0.5.0 常量 |
 | linkerconfig | 运行时 `/linkerconfig/ld.config.txt`（276K）；`/system/etc/linkerconfig` 不存在 | 实测 |
@@ -73,10 +95,9 @@
 | `/vendor/etc/sidecar` | 不存在，需自建 | 实测 |
 | 数据分区 | `/data` 106G，可用 97G；sidecar 大根盘 erofs 拟放 `/data/munch-ext/` | 实测 |
 
-## 6. 待在线采集清单（阶段 1 回填 device.yaml）
+## 6. 剩余待采集 / TBD 清单
 
-1. CPU 各核频率（`/proc/cpuinfo` / `cpufreq`）；display connector modes、刷新率、DPI。
-2. Modem/相机/音频/WiFi/BT/NFC/指纹/传感器/USB/电源的设备节点与守护进程名。
-3. 分区表（`ls -l /dev/block/by-name`）与只读保护分区清单（persist/modem/nvram/nvdata/nvcfg/protect1/2）。
-4. 充电旁路百分比、待机 CPU 预算。
-5. `/dev/uinput`、`/dev/fuse`、binderfs 节点权限与 SELinux 上下文。
+1. WiFi 芯片具体型号与固件文件名（shell 不可见固件目录与 modalias；需 vendor 分区镜像、PCI 设备 ID 或内核日志核对）。
+2. 相机 ISP 字符设备名与 `/dev` 完整节点清单（V4L2 subdev 已见 23 个，ISP 私有节点名待核）；`/dev/qseecom` 的 SELinux 类型。
+3. binderfs 私有挂载后的节点 SELinux 上下文与现有域（供 CIL 占位规则对齐）。
+4. 属性区 `__properties__` ABI 常量：对本机 A17 bionic libc.so 反编译复核。
