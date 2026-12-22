@@ -179,3 +179,4 @@
 2026-12-22T00:02:26Z STEP5-pack 开始(编 init/probe-v9.c)
 2026-12-22T00:02:27Z STEP5-pack 开始(initramfs)
 2026-12-22T00:02:29Z STEP5-pack 开始(主线DT)
+2026-12-22T00:02:30Z STEP5-pack 开始(boot.img)
