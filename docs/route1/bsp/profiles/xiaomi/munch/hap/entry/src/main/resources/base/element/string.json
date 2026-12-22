@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Munch sidecar viewport module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Munch sidecar viewport host bridge client"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Viewport"
+    }
+  ]
+}
