@@ -28,10 +28,11 @@ engineering_stage: "stage-0"   # 调研拆解 + 特权探针阶段；未到容�
 bootloader:
   ab_slots: true
   target_slot: "b"
-  # unlocked，verifiedbootstate=orange（真机已确认）
+  # unlocked，verifiedbootstate=orange；root=Magisk（u:r:magisk:s0）
+  # 内核配置：USER_NS off, PID_NS off, NET_NS y, UTS_NS y, BINDERFS y, CGROUP_DEVICE off, EROFS 运行时可挂
 
 kernel:
-  version: "4.19.325-cip131-st15-perf+"  #  stock 内核；6.6.y 为另立移植线
+  version: "4.19.325-cip135-st19-Extreme++Gaming-HyperOS-BMW-gfcf366797808"
   branch: "main"
   tag: "[TBD]"
   dtbo_target: "[TBD]"
