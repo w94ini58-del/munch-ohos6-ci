@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "Munch Viewport"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Munch sidecar viewport host bridge client"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Viewport"
+    }
+  ]
+}

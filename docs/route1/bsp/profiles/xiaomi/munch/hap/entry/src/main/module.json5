@@ -1,0 +1,36 @@
+{
+  "module": {
+    "name": "entry",
+    "packageName": "entry",
+    "type": "entry",
+    "description": "$string:EntryAbility_desc",
+    "mainElement": "EntryAbility",
+    "deviceTypes": [
+      "phone",
+      "default"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:main_pages",
+    "compileMode": "esmodule",
+    "abilities": [
+      {
+        "name": "EntryAbility",
+        "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "description": "$string:EntryAbility_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:EntryAbility_label",
+        "startWindowIcon": "$media:app_icon",
+        "launchType": "singleton",
+        "exported": true,
+        "skills": [
+          {
+            "actions": [
+              "com.munch.viewport.OPEN_VIEWPORT"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
