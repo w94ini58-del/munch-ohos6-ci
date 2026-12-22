@@ -1,0 +1,26 @@
+--- a/hybris-bridge/src/loader/dijun_bionic_loader.c
++++ b/hybris-bridge/src/loader/dijun_bionic_loader.c
+@@ -1343,10 +1343,27 @@
+ 
+     /* Phase 3: run DT_INIT + DT_INIT_ARRAY in order inside active Bionic TCB context */
+     dijun_bionic_ns_set_active(ns);
++    const char *skip_list_ = getenv("DIJUN_SKIP_INIT");
+     uintptr_t prev_tp = 0;
+-    (void)dijun_tcb_enter_bionic_c(&prev_tp);
++    /* 关键：把 TPIDR_EL0 换成 bionic TCB 后，厂商库只要回调宿主的 glibc
++     * （malloc/printf/...），glibc 就会按自己的 TCB 布局解析 TLS，直接踩栈。
++     * glibc 的 stack_guard 恰在 TP+40，与 bionic 一致，因此宿主侧切 TCB 只会有害。
++     * DIJUN_NO_TCB=1 时完全不切，厂商库看到的仍是 glibc TCB。 */
++    int tcb_switched = 0;
++    const char *no_tcb = getenv("DIJUN_NO_TCB");
++    if (!(no_tcb && no_tcb[0] == '1')) {
++        tcb_switched = dijun_tcb_enter_bionic_c(&prev_tp) ? 1 : 0;
++    }
+@@ (skip 见下) @@
++        if (skip_list_ && d->soname && strstr(skip_list_, d->soname)) {
++            d->init_called = 0;
++            continue;
++        }
+@@
+-    dijun_tcb_leave_bionic_c(prev_tp);
++    if (tcb_switched) dijun_tcb_leave_bionic_c(prev_tp);
