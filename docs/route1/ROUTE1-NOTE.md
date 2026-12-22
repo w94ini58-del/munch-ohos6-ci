@@ -37,6 +37,11 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
+## 源码快照（20261222）
+- `route1-src-20261222.tar.gz`（187866B，57 文件），sha256 `8fb46aaf6f1ae4c36de4139ed99d592972d21ce56a8b4e1113b3e20af33cef84`
+- 含 bsp/（device.yaml、HARDWARE.md、fs/munch_sidecar_fs.sh、探针/sidecar 源码、构建脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
+- 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
+
 ## 硬约束
 不回退 A14/A15 LineageOS/crDroid；不走 GSI/DSU；不用双槽 B 位或覆盖替换；
 产物/工具链/头文件只放持久卷，禁 /tmp；上机走 fastboot boot 临时盘，不动原厂分区。
