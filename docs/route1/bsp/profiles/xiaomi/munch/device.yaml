@@ -1,6 +1,7 @@
 # PaeoniaOS Declarative Device Porting Recipe — Redmi K40S (munch / SM8250-AC)
 # 参照 builder/examples/dijun-reference.yaml 与 schemas/device.schema.json 起草。
 # 标 [TBD] 的字段需手机在线采集或内核/编译阶段确认；已知事实来自真机 getprop / 探针。
+# 硬件矩阵见 HARDWARE.md；sidecar EROFS/挂载脚本见 fs/munch_sidecar_fs.sh。
 # SPDX-License-Identifier: Apache-2.0
 schema_version: "1.0"
 
@@ -56,7 +57,8 @@ gpu:
 sidecar:
   enabled: true
   bionic_api_level: 37    # Android 17 / SDK 37；属性区需对本机 bionic libc 复核
-  services:
+  # CONFIG_CGROUP_DEVICE off：不移植 BPF_CGROUP_DEVICE 白名单；设备访问控制靠节点权限位 + SELinux
+  services:               # [TBD] 守护进程名待在线采集映射（见 HARDWARE.md §4）
     - "camera_isp"        # [TBD] 按本机 camera daemon 映射
     - "ril_modem"         # [TBD]
     - "audio_dsp"        # [TBD]
@@ -73,9 +75,18 @@ power:
 
 safety:
   oled_bri_zero_guard: true
-  untouched_bootchain_partitions:   # [TBD] 在线核对分区表
+  untouched_bootchain_partitions:   # [TBD] 在线核对分区表（ls /dev/block/by-name）
     - "xloader"
     - "xloader_b"
+  ufs_readonly_partitions:          # [TBD] 在线核对；首期不重格式化宿主 /data
+    - "persist"
+    - "modem_a"
+    - "modem_b"
+    - "nvram"
+    - "nvdata"
+    - "nvcfg"
+    - "protect1"
+    - "protect2"
 
 byof_inputs:
   zero_remote_blobs: true
