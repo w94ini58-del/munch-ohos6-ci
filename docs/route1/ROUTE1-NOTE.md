@@ -31,6 +31,13 @@
 - 节点 SELinux 上下文（`ls -Z`）：ion_device/gpu_device/graphics_device/uhid_device/fuse_device/fingerprint_device/nfc_device/sensors_device/vendor_qdsp_device/vendor_ipa_dev。
 - 分区：bootchain 与只读保护分区已按 `/dev/block/by-name` 实测回填 `device.yaml` `safety`；不重格式化宿主 /data。
 
+## 第六轮在线实测补充（2026-12-22 23:30，手机插 Windows PC，adb 只读）
+- **WiFi/BT**：实载 **QCA6390（WCN6855）**，Wi-Fi 6，2.4G/5G，max 1200 Mbps；驱动 `cnss_pci`，平台节点 `b0000000.qcom,cnss-qca6390`，BT 节点 `vendor:bt_qca6390`，LE Audio SWB。固件 `/vendor/firmware/wlan/qca_cld/qca6390/{wlan_mac.bin,WCNSS_qcom_cfg.ini}`；厂商目录另含未启用 qca6490 备用 bundle。
+- **相机 V4L2**：video0=cam-req-mgr、video1=cam_sync、video32/33 空名 cvp 节点；media0/1；cvp；23 个 subdev 映射（cpas/isp/6×csiphy/actuator/4×sensor/4×eeprom/3×flash/icp/jpeg/fd）见 HARDWARE.md §4.1。
+- **传感器 slot/ID**（dmesg `CAM-SENSOR Probe success`）：slot0 0x20 id 0x0582（主摄 IMX682 系 64MP）、slot1 0x20 id 0x0596（副摄）、slot2 0x6c id 0x885a（超广角 OV885x 系 8MP）、slot3 0x6e id 0x02e0（2MP 微距/景深 GC02xx 系）；具体料号/角色待 vendor DT 复核。
+- **QSEE**：`/dev/qseecom` 501,0，system:drmrpc 0660，`tee_device`；伴生 `qsee_ipc_irq_spss`（509,0，`vendor_qsee_ipc_irq_spss_device`）、`sp_keymaster_ssr`（234,3，`vendor_sp_keymaster_ssr_device`）。
+- 离线闸门：`build-bsp-tools.sh --clean` 重编 3 个静态 ELF，qemu 冒烟 20 项全 PASS，BuildID 不变（sidecar_init `4ef93284…`、probe-priv `9312ad7b…`、vp_selftest `3bfbc397…`）。
+
 ## bionic 属性区 ABI 复核（离线，本机 A17 libc.so）
 - 被测 devlibs libc.so（BuildID `48c4b183...`，aarch64 not stripped）；入口 `__system_property_area_init` → `SystemProperties::AreaInit`。
 - 反汇编 `prop_area::map_fd_ro`：头 +8 magic `0x504f5250`（"PROP"）、+12 version `0xfc6ed0ab`，**与 dijun 参照常量一致**，可沿用 `dijun_prop_area.h`。
@@ -59,11 +66,12 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261222 第五轮，含根盘引导映射）
-- `route1-src-20261222.tar.gz`（201091B，63 文件），sha256 `5dcb217d664341fbcac295ae2406186bf534f3faaf18aa1987a9cc54436c243d`
-- 包：https://aka.doubaocdn.com/s/GbJQJYX9Aw ；校验：https://aka.doubaocdn.com/s/y5DG2ARbOA
+## 源码快照（20261222 第六轮，当前基线）
+- `route1-src-20261222.tar.gz`（202411B，63 文件），sha256 `ae81c66c52727d20093f32ff297de12269df7aab6529872a18247e807db9e1ef`
+- 包：https://aka.doubaocdn.com/s/pTUxAb7YMa ；校验：https://aka.doubaocdn.com/s/rp8eWJPJBu
 - 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
+- 第五轮基线（已被取代）：201091B/63 文件，sha `5dcb217d664341fbcac295ae2406186bf534f3faaf18aa1987a9cc54436c243d`。
 
 ## 硬约束
 不回退 A14/A15 LineageOS/crDroid；不走 GSI/DSU；不用双槽 B 位或覆盖替换；
