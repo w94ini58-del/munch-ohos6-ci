@@ -7,6 +7,8 @@ Redmi K40S / munch（SM8250-AC / 骁龙 870 / Adreno 650）板级配置位。参
 > 持久卷约定：本目录全部产物位于持久卷 `/home/user/harmony-munch/build/bsp-munch/`。
 > 云主机 `/` overlay（含 `/tmp`、`/usr`）会被周期清空，**禁止**在那里存工具链/头/产物；
 > 日志落 `$B/logs/`，交叉工具链在 `$B/toolchain/`，内核头在 `$B/hdr/`，构建产物在 `$B/build/`。
+> 持久卷旁支：`$B/ohos-sdk-6.0/native/`（OH NDK 6.0.0.47 / API-20：sysroot 头 + aarch64 库 + clang15）、
+> `$B/toolchain/erofs-root/`（erofs-utils 1.5）、`$B/toolchain/pylibs/`（lz4/zstd，PYTHONPATH 引入）、`$B/ohos-min/`（现存 donor erofs 镜像）。
 
 ## 目录与产物
 
@@ -15,7 +17,10 @@ Redmi K40S / munch（SM8250-AC / 骁龙 870 / Adreno 650）板级配置位。参
 - `profiles/xiaomi/munch/fs/munch_sidecar_fs.sh` —— sidecar EROFS 暂存吸收、挂载（直挂→loop 回退）、
   FUSE passthrough 探测（不可用回退 MS_BIND/普通 fuse）；`--dry-run` / `--self-test` 离线自测
 - `profiles/xiaomi/munch/android-container/` —— 容器 `.prop` 三件套（build/default/prop.default）
-- `tools/` —— `munch_sidecar_init`（sidecar 引导骨架）、`probe-priv`（特权/命名空间探针）源码 + 静态二进制
+- `profiles/xiaomi/munch/viewport/` —— 视口桥协议契约、桥核心、宿主桥骨架、G4/G5 落地设计文档
+- `profiles/xiaomi/munch/hap/` —— munch viewport HAP 包布局占位（G5，未编译/未签名）
+- `tools/` —— `munch_sidecar_init`（sidecar 引导骨架）、`probe-priv`（特权/命名空间探针）、
+  `munch_host_bridge`（宿主桥骨架）、`munch_viewport_napi`（消费侧 napi 骨架 host-test 路径）源码 + 静态二进制
 - `build-bsp-tools.sh` —— 一键离线交叉编译 + strip + qemu selftest（`--clean` 重编）
 - `selinux/`、`vendor/bin/`、`manifest/` —— SELinux delta、特权服务清单、VINTF/privapp 占位
 
