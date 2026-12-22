@@ -25,6 +25,12 @@
 - rootfs：vendor/lib64 824 库；apex 全集；linkerconfig 在 `/linkerconfig/ld.config.txt`；bionic libc 在 `/apex/com.android.runtime/lib64/bionic/`。
 - SELinux Enforcing；ro.debuggable=0，release-keys；内核 `4.19.325-cip135-st19-Extreme++Gaming-HyperOS-BMW`。
 
+## 在线事实回填（2026-12-22 第二轮采集）
+- 显示：1080×2400，dpi 440（density 2.75，物理 394.7×394.3 dpi），60/90/120Hz 默认 120；顶部居中挖孔 80px，圆角 106px；HDR 2/3/4。
+- 外设：NFC NXP NQ（`/dev/nq-nci`，I2C）；指纹 goodix（`/dev/goodix_fp`）；WiFi `wlan0`/`p2p0` 驱动 cnss_pci；modem qcrild + IPA/rmnet_data0..6；音频 ADSP；23 个 V4L2 subdev。
+- 节点 SELinux 上下文（`ls -Z`）：ion_device/gpu_device/graphics_device/uhid_device/fuse_device/fingerprint_device/nfc_device/sensors_device/vendor_qdsp_device/vendor_ipa_dev。
+- 分区：bootchain 与只读保护分区已按 `/dev/block/by-name` 实测回填 `device.yaml` `safety`；不重格式化宿主 /data。
+
 ## 落地修订（对照 dijun）
 1. 放弃完整 PID1 容器形态；走 sidecar 模型：共享宿主 PID/USER，仅独立挂载命名空间 + cgroup2 冻结。
 2. 去掉 BPF_CGROUP_DEVICE 守卫，节点控制靠权限位 + SELinux。
@@ -35,10 +41,11 @@
 - 宿主桥自身就要 `dlopen(libnative_vsync.z.so)`：G5 的 OH native 子集是宿主桥前置。
 - 帧通路：宿主 4 槽 DMA-BUF+acquire_fence → viewport.sock；HAP napi 收帧封 56B BufferHandle(`DJMD`) 进 OHNativeWindow。
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
-- 设备配方 `device.yaml` 已起草：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
+- 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261222）
-- `route1-src-20261222.tar.gz`（189599B，60 文件），sha256 `32862e67caaa8307e46c38834dd4c5d4ff40e6129f02c65d602170007d174890`
+## 源码快照（20261222 第二轮）
+- `route1-src-20261222.tar.gz`（192804B，60 文件），sha256 `6749b5589c49cdaf9bbeceb40e3f590c290db97769d3dcdc3414741a0eeec782`
+- 包：https://aka.doubaocdn.com/s/XQimWr0uyX ；校验：https://aka.doubaocdn.com/s/IKCMMoVLR9
 - 含 bsp/（device.yaml、HARDWARE.md、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
 
