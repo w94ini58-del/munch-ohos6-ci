@@ -42,6 +42,11 @@
 - 分配器裁剪：本机无 `/dev/dma_heap`，帧槽位先走 `/dev/ion`，其次 memfd 兜底；首期 LINEAR（drm8 已验证），AFBC 白名单对接时按本机 DPU/gralloc 复核。
 - 未上机：视口桥本体（G4）、宿主桥 OH native 子集 dlopen（G5）；HAP/ETS 消费侧仍缺 OH 工具链。
 
+## 容器根盘 APEX/linkerconfig 引导映射（对照 `anco_early_setup.c`，离线分析）
+- 静态 APEX：参照 `/system/apex_static/<mod>` → `/apex/<mod>`（bind+remount ro，失败回退 symlink）；munch 把 runtime/art/compos/media/npumanager/uwb/virt/vndk 等抽成静态目录或 erofs 微镜像进 sidecar 根盘。
+- linkerconfig：**本机 `/system/etc/linkerconfig` 不存在**，运行时文件在 `/linkerconfig/ld.config.txt`（276K），根盘引导从该运行时文件取，不照搬参照路径。
+- apex-info-list.xml 从本机 `/apex/apex-info-list.xml` 抽；bionic 运行库用本机 A17 副本（devlibs 闭包基线 60 个已在持久卷）。
+
 ## 落地修订（对照 dijun）
 1. 放弃完整 PID1 容器形态；走 sidecar 模型：共享宿主 PID/USER，仅独立挂载命名空间 + cgroup2 冻结。
 2. 去掉 BPF_CGROUP_DEVICE 守卫，节点控制靠权限位 + SELinux。
@@ -54,9 +59,9 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261222 第四轮，含视口桥协议契约）
-- `route1-src-20261222.tar.gz`（200595B，63 文件），sha256 `bb68c809f022ff913600800800c06ded222fbefd7d22617f60fddcdaf9a0ecc6`
-- 包：https://aka.doubaocdn.com/s/ZkzLznYJbI ；校验：https://aka.doubaocdn.com/s/lnwFRomxMh
+## 源码快照（20261222 第五轮，含根盘引导映射）
+- `route1-src-20261222.tar.gz`（201091B，63 文件），sha256 `5dcb217d664341fbcac295ae2406186bf534f3faaf18aa1987a9cc54436c243d`
+- 包：https://aka.doubaocdn.com/s/GbJQJYX9Aw ；校验：https://aka.doubaocdn.com/s/y5DG2ARbOA
 - 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
 
