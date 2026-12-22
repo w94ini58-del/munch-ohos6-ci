@@ -36,6 +36,12 @@
 - 反汇编 `prop_area::map_fd_ro`：头 +8 magic `0x504f5250`（"PROP"）、+12 version `0xfc6ed0ab`，**与 dijun 参照常量一致**，可沿用 `dijun_prop_area.h`。
 - 面积/头长/值长/初始占用属 dijun 内部仿真布局，随合成区构造按源码偏移自检；详见快照 `bsp/PROP-ABI-VERIFY.md`。
 
+## 视口桥协议契约（离线 munch 化，2026-12-22 23:00）
+- `profiles/xiaomi/munch/viewport/munch_vp_proto.h`：提取参照 AVP4/ATCH/DJMD/AVSY/DJSC 契约，面板按本机 1080×2400 / stride 4352 / 120Hz 8.333ms 落定；帧消息 72B、触摸帧 32B、BH 56B、VSync SHM 64B、sidecar 帧头 24B。
+- `viewport/munch_vp_selftest.c` + 静态 aarch64 ELF `tools/munch_vp_selftest`：qemu 下 20 项检查全 PASS（尺寸/偏移、DJMD pack/extract 往返、SCM_RIGHTS 帧收发、VSync 发布计数）；已纳入 `build-bsp-tools.sh --clean` 一键闸门。
+- 分配器裁剪：本机无 `/dev/dma_heap`，帧槽位先走 `/dev/ion`，其次 memfd 兜底；首期 LINEAR（drm8 已验证），AFBC 白名单对接时按本机 DPU/gralloc 复核。
+- 未上机：视口桥本体（G4）、宿主桥 OH native 子集 dlopen（G5）；HAP/ETS 消费侧仍缺 OH 工具链。
+
 ## 落地修订（对照 dijun）
 1. 放弃完整 PID1 容器形态；走 sidecar 模型：共享宿主 PID/USER，仅独立挂载命名空间 + cgroup2 冻结。
 2. 去掉 BPF_CGROUP_DEVICE 守卫，节点控制靠权限位 + SELinux。
@@ -48,10 +54,10 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261222 第三轮，含 ABI 复核记录）
-- `route1-src-20261222.tar.gz`（193918B，61 文件），sha256 `a27f78a984778b26999c7d2e185c41089c6799ec54bd35b413812cd7b7d9b1c1`
-- 包：https://aka.doubaocdn.com/s/AYqo6s7lg0 ；校验：https://aka.doubaocdn.com/s/IjlVcPlObW
-- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
+## 源码快照（20261222 第四轮，含视口桥协议契约）
+- `route1-src-20261222.tar.gz`（200595B，63 文件），sha256 `bb68c809f022ff913600800800c06ded222fbefd7d22617f60fddcdaf9a0ecc6`
+- 包：https://aka.doubaocdn.com/s/ZkzLznYJbI ；校验：https://aka.doubaocdn.com/s/lnwFRomxMh
+- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar 源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
 - 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
 
 ## 硬约束
