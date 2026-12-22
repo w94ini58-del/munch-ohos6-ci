@@ -7,6 +7,7 @@
  *   - present 线程（单条，串行 flip）：fence wait → DRM import → pageflip → wait_flip，
  *     再 vp_mark_presented 发布 VSync 相位；保证 flip 顺序与提交顺序一致
  *   - touch 线程：收 viewport_touch.sock 32B 触摸帧，映射 uinput 注入
+ *   - vsync 线程：纯 POSIX 120Hz 定时器发布 SHM 相位（去 OH 化兜底）
  *
  * 本骨架离线可编译/语法检查；真机挂钩（DRM open/PRIME 导入/pageflip、uinput 注入、
  * socket accept 实战）在宿主域落地时填进 ops 表，桥核心状态机/校验/计数复用
@@ -28,7 +29,9 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "munch_vp_bridge.h"
@@ -54,8 +57,16 @@ typedef struct {
     pthread_t accept_thr;
     pthread_t present_thr;
     pthread_t touch_thr;
+    pthread_t vsync_thr;
     atomic_int stop;
 } vp_host_t;
+
+static uint64_t mono_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
 
 /* ---- reader 连接上下文 ---- */
 typedef struct {
@@ -139,6 +150,27 @@ static void *present_thread(void *arg)
     return NULL;
 }
 
+/* VSync 兜底线程：纯 POSIX 120Hz 定时器发布 SHM 相位。
+ * 参照 dijun 桥靠 OH_NativeVSync(libnative_vsync.z.so) 驱动；本骨架不携带 OH native 库，
+ * 改为定时器节拍（真机也可换成 DRM vblank wait），host 侧对 OH native 子集零依赖。 */
+static void *vsync_thread(void *arg)
+{
+    vp_host_t *host = arg;
+    struct timespec next;
+    clock_gettime(CLOCK_MONOTONIC, &next);
+    while (!atomic_load(&host->stop)) {
+        next.tv_nsec += (long)MUNCH_HOST_HW_VSYNC_NS;
+        while (next.tv_nsec >= 1000000000L) {
+            next.tv_nsec -= 1000000000L;
+            next.tv_sec += 1;
+        }
+        clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next, NULL);
+        if (atomic_load(&host->stop)) break;
+        vp_publish_vsync(host->br, mono_ns());
+    }
+    return NULL;
+}
+
 /* touch 线程：解码触摸帧 → uinput 注入（ops 填实现）。
  * TODO(上机)：bind/accept MUNCH_TOUCH_SOCK，recvmsg 收 32B 触摸帧后解码注入。 */
 static void *touch_thread(void *arg)
@@ -200,10 +232,12 @@ int main(void)
     pthread_create(&host.accept_thr, NULL, accept_thread, &host);
     pthread_create(&host.present_thr, NULL, present_thread, &host);
     pthread_create(&host.touch_thr, NULL, touch_thread, &host);
+    pthread_create(&host.vsync_thr, NULL, vsync_thread, &host);
 
     pthread_join(host.accept_thr, NULL);
     atomic_store(&host.stop, 1);
     pthread_join(host.present_thr, NULL);
     pthread_join(host.touch_thr, NULL);
+    pthread_join(host.vsync_thr, NULL);
     return 0;
 }
