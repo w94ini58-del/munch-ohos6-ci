@@ -1,6 +1,6 @@
 # G4 视口桥落地设计 — munch 宿主侧 viewport bridge（路线 1 sidecar）
 
-> 状态：**离线骨架设计**。协议契约见 `munch_vp_proto.h`（20 项自测 PASS）；已验证的真机
+> 状态：**离线骨架设计 + 桥核心已落地**。协议契约见 `munch_vp_proto.h`；已验证的真机
 > DRM scan-out 通路在 hybris `munch_drm_present.c`（drm8 上机 PASS：ION dma-buf→PRIME→
 > ADDFB2→SETCRTC→PAGE_FLIP→WAIT_VBLANK，屏上七彩色带+顶部渐变）。
 > 本文把参照 dijun 视口桥职责裁剪到 munch 宿主侧可落地的最小闭环，标注哪些离线可编、哪些必须上机。
@@ -88,3 +88,14 @@
 - **双缓冲/撕裂**：单 present 线程串行 flip；若 OH 提交快于 vblank，队列积压时丢旧帧保最新帧（`QUEUED` 槽位被新帧覆盖即丢弃旧帧）。
 - **G5 硬阻塞**：宿主桥 `dlopen(libnative_vsync.z.so)` 与 OH HAP/ETS 消费侧工具链未就绪前，桥只能跑到"接收外部注入帧并上屏"的桩阶段，不能端到端跑 OH 合成。
 - **SELinux**：桥服务域需在 CIL 占位里 `allow` `graphics_device`/`uhid_device`/`drm_device`；当前先 permissive 跑通再收 enforcing。
+
+## 9. 落地进度（2026-12-23 离线）
+
+| 模块 | 文件 | 状态 |
+|---|---|---|
+| 桥核心（状态机/校验/分配/丢旧/计数/VSync/触摸解码） | `munch_vp_bridge.h`、`munch_vp_bridge.c` | ✅ 离线编译 + 自测通过 |
+| 宿主桥线程骨架（accept/reader/present/touch）+ DRM/触摸 ops 挂钩表 | `tools/munch_viewport_bridge.c` | ✅ host gcc `-fsyntax-only` 干净；DRM/uinput 实现留上机 |
+| 协议契约 / 自测 | `munch_vp_proto.h`、`munch_vp_selftest.c` | ✅ 闸门 36 项自测 0 失败（含 16 项桥核心检查） |
+
+**尚未上机**：socket accept 实战、SCM_RIGHTS 真机收发、fence wait、PRIME 导入、pageflip、uinput 注入；这些在宿主域对接 drm8 已验证的 ION/PRIME/KMS 通路时填 ops 表。
+**硬阻塞不变**：G5 OH native 子集 + HAP/ETS 工具链未就绪前，桥只能到"接收外部注入帧并上屏"的桩阶段。

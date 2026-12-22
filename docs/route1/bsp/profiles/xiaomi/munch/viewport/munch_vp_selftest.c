@@ -6,10 +6,11 @@
  *   2. DJMD 56B BufferHandle pack/extract 往返（LINEAR modifier）
  *   3. SOCK_SEQPACKET + SCM_RIGHTS 在 socketpair 上收发一帧带 fd 的视口消息
  *   4. VSync SHM 初始化 / 发布 / 读相位一致性
+ *   5. 桥核心状态机 / 校验 / 丢旧保新 / 触摸解码
  *
  * 编译：
- *   host:   gcc -O2 -Wall -Wextra -std=c11 -o munch_vp_selftest munch_vp_selftest.c
- *   aarch64: aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -std=c11 -o munch_vp_selftest munch_vp_selftest.c
+ *   host:   gcc -O2 -Wall -Wextra -std=c11 -o munch_vp_selftest munch_vp_selftest.c munch_vp_bridge.c
+ *   aarch64: aarch64-linux-gnu-gcc -static -O2 -Wall -Wextra -std=c11 -o munch_vp_selftest munch_vp_selftest.c munch_vp_bridge.c
  * 运行：  ./munch_vp_selftest   （退出码 0 且 JSON 输出 selftest=PASS）
  */
 #ifndef _GNU_SOURCE
@@ -29,6 +30,7 @@
 #include <unistd.h>
 
 #include "munch_vp_proto.h"
+#include "munch_vp_bridge.h"
 
 /* ---- DJMD pack/extract（离线复刻参照 w45_anco_common.c 语义，LINEAR 白名单） ---- */
 static bool bh_pack_djmd(munch_ohos_bh_with_djmd_t *out, int dmabuf_fd,
@@ -201,6 +203,78 @@ int main(void)
     uint64_t per = atomic_load(&shm.period_ns);
     CHECK(per == MUNCH_HOST_HW_VSYNC_NS, "vsync_period_120hz");
     CHECK(atomic_load(&shm.host_publish_cnt) == 1, "vsync_publish_cnt");
+
+    /* 5. 宿主桥核心：槽位状态机 / 校验 / 丢旧 / 触摸 / VSync */
+    vp_bridge_t br;
+    munch_vsync_shm_t br_shm;
+    memset(&br_shm, 0, sizeof(br_shm));
+    vp_bridge_init(&br, &br_shm);
+
+    /* 5.1 槽位分配：4 槽占满后再分配失败，释放后可复用 */
+    int s0 = vp_alloc_slot(&br);
+    int s1 = vp_alloc_slot(&br);
+    int s2 = vp_alloc_slot(&br);
+    int s3 = vp_alloc_slot(&br);
+    CHECK(s0 == 0 && s1 == 1 && s2 == 2 && s3 == 3, "bridge_alloc_roundrobin");
+    CHECK(vp_alloc_slot(&br) == -1, "bridge_alloc_exhausted");
+
+    munch_vp_wire_msg_t good;
+    memset(&good, 0, sizeof(good));
+    good.magic = MUNCH_VP_MAGIC;
+    good.msg_type = MUNCH_VP_MSG_QUEUE_FRAME;
+    good.slot_id = (uint16_t)s0;
+    good.width = MUNCH_DISP_WIDTH;
+    good.height = MUNCH_DISP_HEIGHT;
+    good.stride = MUNCH_DISP_STRIDE_BYTES;
+    good.drm_format = MUNCH_DRM_FORMAT_ABGR8888;
+    good.modifier = MUNCH_DRM_MOD_LINEAR;
+    good.frame_seq = 1;
+    good.timestamp_ns = 1000000ull;
+    good.flags = MUNCH_VP_FLAG_DJMD_ZEROCOPY;
+
+    int bfd = memfd_create("vp_bridge_dmabuf", MFD_CLOEXEC);
+    CHECK(vp_queue_frame(&br, &good, bfd) == 0, "bridge_queue_ok");
+
+    /* 5.2 非法帧被拒：尺寸 / stride / format / modifier */
+    munch_vp_wire_msg_t bad = good;
+    bad.width = 720;
+    CHECK(vp_queue_frame(&br, &bad, bfd) == -1, "bridge_reject_dims");
+    bad = good; bad.stride = 4320; /* 未 64B 对齐 */
+    CHECK(vp_queue_frame(&br, &bad, bfd) == -1, "bridge_reject_stride");
+    bad = good; bad.drm_format = 0x12345678u;
+    CHECK(vp_queue_frame(&br, &bad, bfd) == -1, "bridge_reject_format");
+    bad = good; bad.modifier = 0x1000000000000000ull;
+    CHECK(vp_queue_frame(&br, &bad, bfd) == -1, "bridge_reject_modifier");
+
+    /* 5.3 丢旧帧：同一 QUEUED 槽位再来一帧，旧帧丢弃计数 +1 */
+    good.frame_seq = 2;
+    CHECK(vp_queue_frame(&br, &good, memfd_create("vp_bridge_old", MFD_CLOEXEC)) == 0,
+          "bridge_queue_replace");
+    CHECK(br.stat_dropped == 1, "bridge_drop_old");
+
+    /* 5.4 上屏 → 释放 → 再分配复用 */
+    CHECK(vp_mark_presented(&br, (uint32_t)s0) == 0, "bridge_presented");
+    CHECK(atomic_load(&br_shm.host_publish_cnt) == 1, "bridge_vsync_publish");
+    CHECK(vp_release_slot(&br, (uint32_t)s0) == 0, "bridge_release");
+    CHECK(vp_release_slot(&br, (uint32_t)s1) == 0 &&
+          vp_release_slot(&br, (uint32_t)s2) == 0 &&
+          vp_release_slot(&br, (uint32_t)s3) == 0, "bridge_release_rest");
+    CHECK(vp_alloc_slot(&br) == (int)s0, "bridge_realloc_after_release");
+
+    /* 5.5 触摸帧解码 */
+    munch_vp_touch_frame_t touch;
+    memset(&touch, 0, sizeof(touch));
+    touch.magic = MUNCH_VP_TOUCH_MAGIC;
+    touch.action = MUNCH_TOUCH_MOVE;
+    touch.pointer_id = 1;
+    touch.x_q16 = (1080u << 16);
+    touch.y_q16 = (2400u << 16);
+    touch.pressure_q16 = (32768u << 16);
+    int act = -1; uint32_t ttx = 0, tty = 0, tpr = 0;
+    CHECK(vp_touch_decode(&touch, &act, &ttx, &tty, &tpr) && act == MUNCH_TOUCH_MOVE &&
+          ttx == (1080u << 16) && tty == (2400u << 16), "bridge_touch_decode");
+    touch.magic = 0xdeadbeefu;
+    CHECK(!vp_touch_decode(&touch, &act, &ttx, &tty, &tpr), "bridge_touch_bad_magic");
 
     printf("{\"checks\":%d,\"fails\":%d,\"selftest\":\"%s\"}\n",
            checks, fails, fails == 0 ? "PASS" : "FAIL");
