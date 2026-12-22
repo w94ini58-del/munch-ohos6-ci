@@ -60,8 +60,31 @@
 | `/dev/sensors` | `sensors_device` |
 | `/dev/adsprpc-smd` | `vendor_qdsp_device` |
 | `/dev/ipa` | `vendor_ipa_dev` |
+| `/dev/qseecom`（501,0，system:drmrpc 0660） | `tee_device` |
+| `/dev/qsee_ipc_irq_spss`（509,0） | `vendor_qsee_ipc_irq_spss_device` |
+| `/dev/sp_keymaster_ssr`（234,3） | `vendor_sp_keymaster_ssr_device` |
+| 相机 `/dev/video*`、`/dev/v4l-subdev*`、`/dev/media*`、`/dev/cvp` | `video_device` |
+| `/dev/ccid_bulk`、`/dev/ccid_ctrl` | `device` |
 
 > sidecar CIL 占位规则按上述既有类型对齐；自研服务域 `munch_sidecar_init/viewport_bridge/freezer_daemon` 需在 BSP 注册时显式 `allow` 对应设备类型。
+
+### 3.2 视口桥协议契约（离线 munch 化，`viewport/munch_vp_proto.h`）
+
+参照 dijun viewport 桥（4 槽 DMA-BUF + acquire_fence + 240Hz 触摸回灌 + OH NativeVSync），已按 munch 真机参数裁剪出离线契约，离线自测 20 项全 PASS（qemu aarch64）。
+
+| 契约项 | munch 取值 / 布局 | 备注 |
+|---|---|---|
+| 帧槽位 | 4 槽，`ANCO_VP_MAX_SLOTS=4` | DMA-BUF + acquire_fence 零拷贝 |
+| 视口帧消息 | `munch_vp_wire_msg_t` 72B，魔数 `AVP4` | SOCK_SEQPACKET + SCM_RIGHTS（≤16 FD / 64K） |
+| 触摸帧 | `munch_vp_touch_frame_t` 32B，魔数 `ATCH` | 经 `viewport_touch.sock` 回灌 `/dev/uinput` |
+| BufferHandle | 56B OHOS BH，`reserve[0]=DJMD`，reserve[1..2]=modifier 高低 32 位 | 离线自测 pack/extract 往返 PASS |
+| VSync SHM | 64B 对齐，魔数 `AVSY`，120Hz 周期 8,333,333ns | 宿主发布相位，sidecar 读相位 |
+| sidecar 帧头 | 24B，魔数 `DJSC`，version 0x0001 | 核心/音频/RIL/相机等子系统复用 |
+| 帧缓冲区分配 | **无 `/dev/dma_heap`**，先 `/dev/ion`，其次 memfd 兜底 | 不照搬参照的 `dma_heap/system` |
+| 落地格式 | 首期 LINEAR modifier；AFBC 白名单须对接时按本机 DPU/gralloc 复核 | drm8 已验证 LINEAR scan-out |
+| Socket 落点 | `/data/virt_service/ipc_run/{viewport,viewport_consumer,viewport_touch,ime}.sock`；VSync SHM `vsync_phase.shm` | 运行目录由 `munch_sidecar_init` 建立 |
+
+> 待对接：宿主桥仍需 `dlopen(libnative_vsync.z.so)`（OH native 子集，G5 前置）；视口桥尚未对接本机已通的 ION/PRIME/KMS scan-out（G4）。
 
 ## 4. 调制解调 / 连接 / 外设（2026-12-22 在线回填）
 
@@ -70,16 +93,45 @@
 | 子系统 | 平台事实 | 节点 / 守护进程（ps 实测） | 状态 | 备注 |
 |---|---|---|---|---|
 | Modem / RIL | Qualcomm modem（Q6 固件在 modem 分区） | `qcrild`（×2）；`/dev/ipa`（`vendor_ipa_dev`）；`rmnet_data0..6` + `rmnet_ipa0` + `rmnet_mhi0` | 实测 | 数据通道 IPA；侧车服务 `ril_modem` 映射 qcrild |
-| 相机 | Qualcomm ISP（msm_camera） | `cameraserver`、`android.hardware.camera.provider@2.4-service_64`；`/dev/v4l-subdev0..22`（23 个子设备） | 实测 | 首期借宿主相机；NV12 DMA-BUF 按需桥接；ISP 字符设备名 TBD |
+| 相机 | Qualcomm ISP（msm_camera） | `cameraserver`、`android.hardware.camera.provider@2.4-service_64`；V4L2 映射见下 | 实测 | 首期借宿主相机；NV12 DMA-BUF 按需桥接 |
 | 音频 | QDSP6 / ADSP（audio DSP） | `audioserver`、`android.hardware.audio.service`、`adsprpcd`、`uaudio_svc`；`/dev/adsprpc-smd`（`vendor_qdsp_device`） | 实测 | `/proc/asound` 无 ALSA 卡可见；音频经 ADSP 子系统 RPC |
-| WiFi | 接口 `wlan0` + `p2p0` + `wifi-aware0`；驱动 `cnss_pci`（PCIe），`cnss-daemon` running | 芯片型号/固件名 TBD（shell 不可见固件目录与 modalias） | 实测接口/驱动 | kona 平台通常 QCA6390/WCN6855；固件在 modem/multiimg 分区由子系统加载 |
-| 蓝牙 | Qualcomm 控制器，LE Audio SWB，A2DP/HFP/ASHA/BAP 全开 | `bluetooth_a/b` 分区；`btpower`；`bluetooth` 进程 | 实测 | 固件节点随 modem 子系统加载 |
+| WiFi | **QCA6390（WCN6855）**，Wi-Fi 6，2.4G/5G，max 1200 Mbps；驱动 `cnss_pci`，平台节点 `b0000000.qcom,cnss-qca6390` | 固件 `/vendor/firmware/wlan/qca_cld/qca6390/{wlan_mac.bin,WCNSS_qcom_cfg.ini}`；接口 `wlan0`/`p2p0`/`wifi-aware0`；`cnss-daemon` running | 实测 | 厂商目录另含未启用 qca6490 备用 bundle；DT 节点确认为 cnss-qca6390 |
+| 蓝牙 | QCA6390 集成 BT，LE Audio SWB，A2DP/HFP/ASHA/BAP 全开 | 平台节点 `vendor:bt_qca6390`；`bluetooth_a/b` 分区；`btpower` | 实测 | 固件节点随 modem 子系统加载 |
 | NFC | **带 NFC**，NXP NQ 方案 | `/dev/nq-nci`（`nfc_device`）；`nqnfc_2_0_hal_service`（running）；`ro.nfc.port=I2C` | 实测 | 之前“批次无 NFC”猜测已排除；secure NFC 开启 |
 | 指纹 | 屏下 goodix | `/dev/goodix_fp`（`fingerprint_device`）；`ro.boot.fpsensor=goodix`，`ro.hardware.fp.vendor=fpc,goodix` | 实测 | 首期不接入 OH；goodix 驱动 |
 | 传感器 | 加速度/陀螺/光线/距离/皮肤温 | `/dev/sensors`（`sensors_device`）；`dumpsys sensorservice` 117 项条目 | 实测 | sensors HAL 经宿主 |
 | USB | dwc3-qcom，gadget/host 双角色 | `at_usb0/1/2`、`mtp_usb`、`usb-ffs`、`usb_accessory`、`btpower` | 实测 | 6.6 备胎线卡在 USB gadget；R1 走宿主 USB 不受影响 |
 | 存储 | UFS（kona） | UFS 设备节点；`/data` f2fs | 实测 | 分区表与只读保护清单见 device.yaml `safety`；不重格式化宿主数据分区 |
 | 电源/充电 | Qualcomm PMIC PM8250；BQ2597x 双充 | `/sys/class/power_supply/`：`battery`、`bms`、`bq2597x-master`、`bq2597x-slave`、`dc`、`main`、`pc_port`、`usb` | 实测 | 无充电旁路电路；当前电量 100%，温度 16.8°C；首期交宿主电源管理 |
+
+### 4.1 相机 V4L2 节点映射（`/sys/class/video4linux/*/name` 实测）
+
+| 节点 | name | 用途 |
+|---|---|---|
+| `video0` | `cam-req-mgr` | 相机请求管理器 |
+| `video1` | `cam_sync` | 同步/围栏 |
+| `video32`、`video33` | （空名） | cvp/捕获相关未命名节点 |
+| `media0`、`media1` | media 控制器 | — |
+| `cvp` | cvp 视频处理 | — |
+| `v4l-subdev0` | `cam-cpas` | CPAS |
+| `v4l-subdev1` | `cam-isp` | ISP |
+| `v4l-subdev2..7` | `cam-csiphy-driver` | 6× CSI PHY |
+| `v4l-subdev8` | `cam-actuator-driver` | 对焦马达 |
+| `v4l-subdev9..12` | `cam-sensor-driver` | 4× 传感器；槽位/ID 见下表（dmesg `CAM-SENSOR Probe success` 实测） |
+| `v4l-subdev13..16` | `cam-eeprom` | 4× 传感器 OTP 校准 EEPROM |
+| `v4l-subdev17..19` | `cam-flash-dev` | 3× 补光灯/闪光灯 |
+| `v4l-subdev20` | `cam-icp` | ISP 后处理 |
+| `v4l-subdev21` | `cam-jpeg` | JPEG 编码 |
+| `v4l-subdev22` | `cam-fd` | 人脸检测 |
+
+#### 传感器槽位 / ID 实测（dmesg `cam_sensor_driver_cmd`）
+
+| slot | 从机地址 | sensor_id | 角色（按 K40S 公开配置推定，料号待 DT 复核） |
+|---|---|---|---|
+| 0 | 0x20 | 0x0582 | 主摄，64MP（IMX682 系） |
+| 1 | 0x20 | 0x0596 | 副摄（景深/辅摄） |
+| 2 | 0x6c | 0x885a | 超广角，8MP（OV885x 系） |
+| 3 | 0x6e | 0x02e0 | 2MP 微距/景深（GC02xx 系） |
 
 ## 5. 分区与 BYOF 素材（实测）
 
@@ -97,7 +149,7 @@
 
 ## 6. 剩余待采集 / TBD 清单
 
-1. WiFi 芯片具体型号与固件文件名（shell 不可见固件目录与 modalias；需 vendor 分区镜像、PCI 设备 ID 或内核日志核对）。
-2. 相机 ISP 字符设备名与 `/dev` 完整节点清单（V4L2 subdev 已见 23 个，ISP 私有节点名待核）；`/dev/qseecom` 的 SELinux 类型。
+1. ~~WiFi 芯片具体型号与固件文件名~~ **已闭环**：QCA6390（WCN6855），固件 `/vendor/firmware/wlan/qca_cld/qca6390/`，见 §4。
+2. ~~相机 ISP 字符设备名与 `/dev` 完整节点清单；`/dev/qseecom` SELinux 类型~~ **已闭环**：V4L2 映射见 §4.1，qseecom=`tee_device`（501,0）。4 颗传感器 slot/ID 已采（§4.1 表）；具体料号与角色映射待 vendor DT / sensor 驱动复核。
 3. binderfs 私有挂载后的节点 SELinux 上下文与现有域（供 CIL 占位规则对齐）。
-4. 属性区 `__properties__` ABI 常量：对本机 A17 bionic libc.so 反编译复核。
+4. ~~属性区 `__properties__` ABI 常量~~ **已闭环**：对本机 A17 libc.so 反汇编复核，magic `0x504f5250`、version `0xfc6ed0ab` 与参照一致；见 `PROP-ABI-VERIFY.md`。面积/头长/值长/初始占用随合成区构造按偏移自检。
