@@ -1,5 +1,3 @@
---- a/hybris-bridge/src/loader/dijun_bionic_loader.c
-+++ b/hybris-bridge/src/loader/dijun_bionic_loader.c
 @@ -1343,10 +1343,27 @@
  
      /* Phase 3: run DT_INIT + DT_INIT_ARRAY in order inside active Bionic TCB context */
@@ -16,11 +14,16 @@
 +    if (!(no_tcb && no_tcb[0] == '1')) {
 +        tcb_switched = dijun_tcb_enter_bionic_c(&prev_tp) ? 1 : 0;
 +    }
-@@ (skip 见下) @@
-+        if (skip_list_ && d->soname && strstr(skip_list_, d->soname)) {
+     for (size_t i = 0; i < count; ++i) {
+         dijun_bionic_dso_t *d = loaded[i];
++        /* 宿主环境（非 Android）里某些库的全局构造函数会直接崩（libc++ 的 iostream/locale
++         * 依赖 bionic 运行时）。允许用 DIJUN_SKIP_INIT 按 so 名逐个跳过，仅跳过构造阶段，
++         * 符号解析与重定位照旧。 */
++        if (skip_list_ && skip_list_[0] && d->soname[0] &&
++            strstr(skip_list_, d->soname) != NULL) {
 +            d->init_called = 0;
 +            continue;
 +        }
-@@
--    dijun_tcb_leave_bionic_c(prev_tp);
-+    if (tcb_switched) dijun_tcb_leave_bionic_c(prev_tp);
+         if (d->init_func) {
+             void (*fn)(void) = (void (*)(void))d->init_func;
+             fn();
