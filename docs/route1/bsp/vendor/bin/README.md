@@ -7,4 +7,7 @@
 - `munch_viewport_bridge` —— 视口 VSync/DMA-BUF/fence/触摸桥
 - `munch_lease_ctl`    —— cgroup2 冻结/解冻租约
 
-注意：以上均需特权身份；stock 无 root 下无法由 shell 拉起（见 ROUTE1 计划 G1）。
+服务注册描述见 `profiles/xiaomi/munch/sidecar-services.cfg`（builder 注入 vendor init）。
+
+注意：以上均需特权身份；stock 无 root 下无法由 shell 拉起（见 ROUTE1 计划 G1）。当前 root 通道已通（Magisk），
+但特权服务持久拉起位仍需编进 vendor/system 镜像（builder 体系），不能由普通 shell 长期持有。
