@@ -3,7 +3,7 @@
  * "munch_viewport" (/system/lib64/module/libmunch_viewport.z.so).
  *
  * Methods mirror tools/munch_viewport_napi.c napi_property_descriptor table:
- *   connectViewport(consumerSock, touchSock)
+ *   connectViewport(vpSocket, touchSocket)
  *   disconnectViewport()
  *   getViewportStatusJson()
  */
