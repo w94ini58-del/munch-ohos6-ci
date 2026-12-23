@@ -1,5 +1,5 @@
 #!/bin/bash
-# R1（munch sidecar）源码快照打包：BSP 骨架 + hybris 桥接源码 + 拆解文档打成离线可重建快照。
+# R1（munch sidecar）源码快照打包：把 BSP 骨架 + hybris 桥接源码 + 拆解文档打成离线可重建快照。
 # 产物落持久卷 build/dl/，禁 /tmp；不含 devlibs 厂商 .so、工具链、内核头、内核副本（见 REBUILD.md）。
 set -euo pipefail
 
@@ -25,6 +25,9 @@ cp -a "$BSP/profiles/xiaomi" "$STAGE/bsp/profiles/"
 mkdir -p "$STAGE/bsp/tools"
 cp -a "$BSP/tools/"*.c "$STAGE/bsp/tools/"
 cp -a "$BSP/tools/"*.py "$STAGE/bsp/tools/" 2>/dev/null || true
+# hap-signer 主机侧签名工具源码（排除 build/ 产物）
+mkdir -p "$STAGE/bsp/tools/hap-signer"
+cp -a "$BSP/tools/hap-signer/"*.c "$BSP/tools/hap-signer/"*.h "$STAGE/bsp/tools/hap-signer/"
 
 # 2) 已 curated 的 hybris 桥接源码快照
 cp -a "$HYB_SNAP/." "$STAGE/hybris/"
@@ -39,23 +42,42 @@ cat > "$STAGE/REBUILD.md" <<'EOF'
 > 路线 1：OH 运行时作为 sidecar 跑在仍在运行的 Android 宿主上；GPU/EGL/gralloc/合成交宿主。
 > 设备：Redmi K40S / munch / SM8250-AC / Adreno 650 / Android 17 / 内核 4.19.325-cip135-st19。
 
-## 重建
+## 目录
+
+- `bsp/` —— munch BSP 骨架：device.yaml、HARDWARE.md、fs 挂载/EROFS 脚本、sidecar/探针源码、构建脚本
+- `hybris/` —— hybris-bridge 桥接库与探针源码（含 include/src/tools/manifest）
+- `docs/ROUTE1-CONTAINER-PLAN-munch.md` —— 路线 1 拆解、G1–G6 缺口、真机实测结论
+
+## 持久卷约定（冷启后先恢复环境）
+
+- `$B=/home/user/harmony-munch`；工具链 `$B/toolchain/`，内核头 `$B/hdr/`，产物 `$B/build/`，日志 `$B/logs/`
+- 禁止在 `/tmp`、`/usr` 存工具链/头/产物（周期清空）
 
 ```bash
 export PATH=$B/toolchain/bin:$PATH
 bash $B/toolchain/setup-env.sh
+```
+
+## 重建
+
+```bash
+# BSP 工具（sidecar 骨架 + 特权探针）
 bash $B/build/bsp-munch/build-bsp-tools.sh --clean
+
+# hybris 桥接库 / probe-gfx（devlibs 厂商 .so 不在快照内，按 hybris/manifest/DEVLIB-MANIFEST.txt 从真机 adb pull）
 cd $B/build/hybris
 bash build-hybris-munch.sh --clean
 python3 preflight.py --binary probe-gfx
+
+# OH .so 链接闭包审计（NDK 在位时由 build-bsp-tools.sh 第 7 步自动跑；0 泄漏）
 python3 $B/build/bsp-munch/tools/check_oh_closure.py
 ```
 
 ## 不在快照内（需从持久卷保留或真机重拉）
 
-- devlibs 厂商 .so（60 个，清单见 hybris/manifest/DEVLIB-MANIFEST.txt）
+- devlibs 厂商 .so（60 个，清单见 `hybris/manifest/DEVLIB-MANIFEST.txt`）
 - 交叉工具链、内核 uapi 头、内核副本、probe 根盘
-- 上游参照 paeonia-core/、ref-paeonia/（可重新 clone）
+- 上游参照 `paeonia-core/`、`ref-paeonia/`（可重新 clone）
 EOF
 
 # 5) 清单 sha256
