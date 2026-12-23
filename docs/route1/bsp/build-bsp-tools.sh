@@ -26,7 +26,7 @@ HOST_GCC=gcc
 CFLAGS="-static -O2 -Wall -Wextra -D_GNU_SOURCE -std=c11"
 
 mkdir -p "$TOOLS" "$LOG"
-[ "${1:-}" = "--clean" ] && rm -f "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/libmunch_viewport.z.so" && rm -rf "$TOOLS/hap-signer/build"
+[ "${1:-}" = "--clean" ] && rm -f "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/vp_link_probe" "$TOOLS/libmunch_viewport.z.so" "$TOOLS/libmunch_nw.so" && rm -rf "$TOOLS/hap-signer/build"
 
 echo "[1/7] 编译 munch_sidecar_init"
 $GCC $CFLAGS -o "$TOOLS/munch_sidecar_init" "$TOOLS/munch_sidecar_init.c"
@@ -48,6 +48,8 @@ $STRIP -s "$TOOLS/munch_host_bridge"
 $GCC $CFLAGS -DMUNCH_HOST_VIEW_TEST -I"$VP" -o "$TOOLS/munch_viewport_napi" \
     "$TOOLS/munch_viewport_napi.c" "$VP/munch_vp_bridge.c"
 $STRIP -s "$TOOLS/munch_viewport_napi"
+$GCC $CFLAGS -I"$VP" -o "$TOOLS/vp_link_probe" "$TOOLS/vp_link_probe.c" "$TOOLS/munch_ion_alloc.c"
+$STRIP -s "$TOOLS/vp_link_probe"
 
 echo "[5/7] fs 脚本自测（EROFS 暂存/解析/挂载/fuse 探测/设备节点桥接 dry-run）"
 FSMOCK="$B/build/mock-fs-selftest"
@@ -65,6 +67,8 @@ grep -q '"selftest":"PASS"' "$LOG/vp-selftest.out" || { echo "致命：viewport 
 grep -q '"selftest":"PASS"' "$LOG/host-bridge-selftest.out" || { echo "致命：宿主桥骨架 selftest 未 PASS"; exit 1; }
 "$QEMU" "$TOOLS/munch_viewport_napi" --selftest | tee "$LOG/napi-selftest.out"
 grep -q '"selftest":"PASS"' "$LOG/napi-selftest.out" || { echo "致命：napi 骨架 selftest 未 PASS"; exit 1; }
+"$QEMU" "$TOOLS/vp_link_probe" --selftest | tee "$LOG/link-probe-selftest.out"
+grep -q '"selftest":"PASS"' "$LOG/link-probe-selftest.out" || { echo "致命：链路探针 selftest 未 PASS"; exit 1; }
 
 echo "[7/7] OH NDK 链接闭包审计（NDK 在位才跑；缺失则 skip）"
 OH_CLANG="$B/ohos-sdk-6.0/native/llvm/bin/aarch64-unknown-linux-ohos-clang"
@@ -79,6 +83,19 @@ if [ -x "$OH_CLANG" ] && [ -d "$OH_LIB" ]; then
   python3 "$TOOLS/check_oh_closure.py" "$TOOLS/libmunch_viewport.z.so"
 else
   echo "  [skip] OH NDK 不在持久卷，跳过 OH .so 链接与闭包审计"
+fi
+
+echo "[7b/9] Android NDK 宿主窗口包装层 libmunch_nw.so（路径甲；NDK 在位才编，缺失则 skip）"
+NDK_BIN="${MUNCH_NDK_BIN:-$B/toolchain/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin}"
+if [ -x "$NDK_BIN/aarch64-linux-android35-clang" ]; then
+  "$NDK_BIN/aarch64-linux-android35-clang" --target=aarch64-linux-android35 \
+      -fPIC -shared -O2 -Wall -Wextra -I"$TOOLS" \
+      -Wl,-z,max-page-size=16384 \
+      -o "$TOOLS/libmunch_nw.so" "$TOOLS/munch_nw_bridge.c" \
+      -lnativewindow -landroid -llog -lEGL -lGLESv2
+  echo "  [ok] libmunch_nw.so 产出（JNI: attach/detach/renderSolid/isAttached）"
+else
+  echo "  [skip] Android NDK 不在持久卷，跳过 libmunch_nw.so 编译"
 fi
 
 echo "[8/9] 编译主机侧 HAP 签名工具 munch_hap_signer（x86 主机 gcc，仅 libc，不链 OpenSSL/zlib）"
@@ -143,6 +160,6 @@ else
 fi
 
 echo "[9/9] 产物校验"
-file "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$SIG/build/munch_hap_signer"
-ls -l "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$SIG/build/munch_hap_signer"
+file "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/libmunch_nw.so" "$SIG/build/munch_hap_signer"
+ls -l "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/libmunch_nw.so" "$SIG/build/munch_hap_signer"
 echo "OK: BSP 工具离线构建完成"
