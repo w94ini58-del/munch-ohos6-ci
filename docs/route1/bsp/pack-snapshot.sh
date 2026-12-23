@@ -21,9 +21,12 @@ cp -a "$BSP/PROP-ABI-VERIFY.md" "$STAGE/bsp/"
 cp -a "$BSP/build-bsp-tools.sh" "$BSP/pack-snapshot.sh" "$STAGE/bsp/"
 cp -a "$BSP/selinux" "$BSP/vendor" "$BSP/manifest" "$STAGE/bsp/"
 cp -a "$BSP/profiles/xiaomi" "$STAGE/bsp/profiles/"
+# 壳 APK 构建产物（apk/dex/class）属可重建产物，不入源码快照
+rm -rf "$STAGE/bsp/profiles/xiaomi/munch/shell/build"
 # tools 只带源码，不带静态二进制
 mkdir -p "$STAGE/bsp/tools"
 cp -a "$BSP/tools/"*.c "$STAGE/bsp/tools/"
+cp -a "$BSP/tools/"*.h "$STAGE/bsp/tools/" 2>/dev/null || true
 cp -a "$BSP/tools/"*.py "$STAGE/bsp/tools/" 2>/dev/null || true
 # hap-signer 主机侧签名工具源码（排除 build/ 产物与 certs/ 测试私钥）
 mkdir -p "$STAGE/bsp/tools/hap-signer"
