@@ -102,8 +102,15 @@ typedef enum {
     MUNCH_VP_MSG_RELEASE_SLOT     = 4,
     MUNCH_VP_MSG_QUERY_STATS      = 5,
     MUNCH_VP_MSG_SUBSCRIBE_VIEWER = 6,
-    MUNCH_VP_MSG_FRAME_READY      = 7
+    MUNCH_VP_MSG_FRAME_READY      = 7,
+    /* 宿主桥 → 消费侧 请求-响应回包（复用 72B wire msg）：
+     * msg_type=ALLOC_SLOT_RESP；slot_id=分配到的槽号；flags 低 16 位=status
+     * （0 OK，负值取绝对值 POSIX errno）；frame_seq 回显请求 seq。 */
+    MUNCH_VP_MSG_ALLOC_SLOT_RESP  = 8
 } munch_vp_msg_type_t;
+
+/* RESP 状态位掩码（flags 低 16 位） */
+#define MUNCH_VP_RESP_STATUS_MASK  0xFFFFu
 
 typedef struct {
     uint32_t magic;
