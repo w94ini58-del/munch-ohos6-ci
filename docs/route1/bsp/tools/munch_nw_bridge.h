@@ -2,8 +2,8 @@
  * munch_nw_bridge.h — 宿主 ANativeWindow 包装层（路径甲：APK JNI 取窗口）
  *
  * 职责：把宿主应用进程经 JNI 拿到的 ANativeWindow 接管下来，向 OH 侧帧泵
- * 暴露最小窗口面（几何查询 / 纯色帧上屏）。首期走 NDK legacy lock/unlockAndPost
- * 路径；dequeueBuffer/queueBuffer/cancelBuffer 隐藏面待真机联调需要时再接。
+ * 暴露最小窗口面（几何查询 / 纯色帧上屏）。r58 起走 EGL 上屏（window surface
+ * + clear + swapBuffers）；legacy lock/unlockAndPost 在本机型几何口径失真，已弃用。
  *
  * 背景（r55 真机核查）：纯 C native 进程无法自建图层；libgui 建层全 C++ mangled，
  * libnativewindow 无建层 C 接口。合法 Surface 由宿主应用进程创建，本层只做包装与转发。
@@ -26,8 +26,8 @@ int munch_nw_detach(void);
 /* 查询当前窗口几何；任一出参可 NULL。未接管返回 -1。 */
 int munch_nw_geom(int *width, int *height, int *stride, int *format);
 
-/* 经 legacy lock/unlockAndPost 上一帧纯色（ABGR8888 打包）。
- * 填整窗；未接管或窗口不支持 CPU 写返回负 errno。 */
+/* 经 EGL 清色帧上屏（0xRRGGBB 打包）。
+ * 整窗 clear + swapBuffers；未接管或 EGL 失败返回负 errno。 */
 int munch_nw_render_solid(uint32_t abgr);
 
 /* 是否已接管窗口。1 = 是。 */
