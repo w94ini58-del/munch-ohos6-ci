@@ -18,6 +18,7 @@ void vp_bridge_init(vp_bridge_t *br, munch_vsync_shm_t *shm) {
     br->shm = shm;
     for (uint32_t i = 0; i < MUNCH_VP_MAX_SLOTS; ++i) {
         br->slots[i].dmabuf_fd = -1;
+        br->slots[i].fence_fd = -1;
         br->slots[i].state = VP_SLOT_FREE;
     }
 }
@@ -72,7 +73,8 @@ int vp_alloc_slot(vp_bridge_t *br) {
     return -1;
 }
 
-int vp_queue_frame(vp_bridge_t *br, const munch_vp_wire_msg_t *msg, int dmabuf_fd) {
+int vp_queue_frame(vp_bridge_t *br, const munch_vp_wire_msg_t *msg,
+                   int dmabuf_fd, int fence_fd) {
     if (!br || !msg) return -1;
     char err[128];
     if (!vp_validate_frame(msg, err, sizeof(err))) return -1;
@@ -85,9 +87,11 @@ int vp_queue_frame(vp_bridge_t *br, const munch_vp_wire_msg_t *msg, int dmabuf_f
     /* 槽位仍是 QUEUED（旧帧未上屏）：丢旧帧保最新帧 */
     if (slot->state == VP_SLOT_QUEUED && slot->dmabuf_fd >= 0) {
         close(slot->dmabuf_fd);
+        if (slot->fence_fd >= 0) close(slot->fence_fd);
         br->stat_dropped++;
     }
     slot->dmabuf_fd = dmabuf_fd;
+    slot->fence_fd = fence_fd;
     slot->width = msg->width;
     slot->height = msg->height;
     slot->stride = msg->stride;
@@ -115,7 +119,9 @@ int vp_release_slot(vp_bridge_t *br, uint32_t slot_id) {
     vp_slot_t *slot = &br->slots[slot_id];
     if (slot->state == VP_SLOT_FREE) return -1;
     if (slot->dmabuf_fd >= 0) close(slot->dmabuf_fd);
+    if (slot->fence_fd >= 0) close(slot->fence_fd);
     slot->dmabuf_fd = -1;
+    slot->fence_fd = -1;
     slot->state = VP_SLOT_FREE;
     slot->width = slot->height = slot->stride = 0;
     slot->frame_seq = 0;
