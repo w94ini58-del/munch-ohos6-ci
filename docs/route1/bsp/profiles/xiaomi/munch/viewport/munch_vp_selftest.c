@@ -233,22 +233,22 @@ int main(void)
     good.flags = MUNCH_VP_FLAG_DJMD_ZEROCOPY;
 
     int bfd = memfd_create("vp_bridge_dmabuf", MFD_CLOEXEC);
-    CHECK(vp_queue_frame(&br, &good, bfd) == 0, "bridge_queue_ok");
+    CHECK(vp_queue_frame(&br, &good, bfd, -1) == 0, "bridge_queue_ok");
 
     /* 5.2 非法帧被拒：尺寸 / stride / format / modifier */
     munch_vp_wire_msg_t bad = good;
     bad.width = 720;
-    CHECK(vp_queue_frame(&br, &bad, bfd) == -1, "bridge_reject_dims");
+    CHECK(vp_queue_frame(&br, &bad, bfd, -1) == -1, "bridge_reject_dims");
     bad = good; bad.stride = 4320; /* 未 64B 对齐 */
-    CHECK(vp_queue_frame(&br, &bad, bfd) == -1, "bridge_reject_stride");
+    CHECK(vp_queue_frame(&br, &bad, bfd, -1) == -1, "bridge_reject_stride");
     bad = good; bad.drm_format = 0x12345678u;
-    CHECK(vp_queue_frame(&br, &bad, bfd) == -1, "bridge_reject_format");
+    CHECK(vp_queue_frame(&br, &bad, bfd, -1) == -1, "bridge_reject_format");
     bad = good; bad.modifier = 0x1000000000000000ull;
-    CHECK(vp_queue_frame(&br, &bad, bfd) == -1, "bridge_reject_modifier");
+    CHECK(vp_queue_frame(&br, &bad, bfd, -1) == -1, "bridge_reject_modifier");
 
     /* 5.3 丢旧帧：同一 QUEUED 槽位再来一帧，旧帧丢弃计数 +1 */
     good.frame_seq = 2;
-    CHECK(vp_queue_frame(&br, &good, memfd_create("vp_bridge_old", MFD_CLOEXEC)) == 0,
+    CHECK(vp_queue_frame(&br, &good, memfd_create("vp_bridge_old", MFD_CLOEXEC), -1) == 0,
           "bridge_queue_replace");
     CHECK(br.stat_dropped == 1, "bridge_drop_old");
 
