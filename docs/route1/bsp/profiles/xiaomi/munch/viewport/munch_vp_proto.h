@@ -186,6 +186,7 @@ typedef struct {
 /* ---------------- 紧凑性静态断言 ---------------- */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(struct munch_sc_hdr) == 24, "sc hdr must be 24B");
+_Static_assert(sizeof(munch_vp_wire_msg_t) == 72, "vp wire msg must be 72B");
 _Static_assert(sizeof(munch_vp_touch_frame_t) == 32, "touch frame must be 32B");
 _Static_assert(sizeof(munch_ohos_buffer_handle_56b_t) == 56, "buffer handle must be 56B");
 _Static_assert(sizeof(munch_vsync_shm_t) == 64, "vsync shm must be 64B");
