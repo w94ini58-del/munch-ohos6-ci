@@ -82,13 +82,19 @@
 - IPC：24B 头 SOCK_SEQPACKET + SCM_RIGHTS + SO_PEERCRED，魔数 DJSC，max 16 FD / 64K；协议头可复用，路径改 munch。
 - 设备配方 `device.yaml` 已起草并过 builder schema 校验：`docs/route1/bsp/profiles/xiaomi/munch/device.yaml`；完整拆解文档在持久卷 `build/bsp-munch/`。
 
-## 源码快照（20261223 第九轮，当前基线）
-- `route1-src-20261223.tar.gz`（213230B，67 文件），sha256 `2462a2f769eec121f709950ba584391ba90879ea269158771422dea9ba2dcf6d`
-- 包：https://aka.doubaocdn.com/s/fZUbUUUe5b ；校验：https://aka.doubaocdn.com/s/SKdOBaNUod
-- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测+桥核心+G4 桥设计、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar/宿主桥骨架源码、构建/打包脚本）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
-- 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）。
-- 第八轮基线（已被取代）：207278B/64 文件，sha `fc1da5a1f31b6773bf2e9532d7740be06e708616844d105caf01306682484dc0`，包 `https://aka.doubaocdn.com/s/xJgsM6eMEI`。
-- 第七轮基线（已被取代）：205824B/64 文件，sha `e8099a42026ac4d7e8a11f244a0711b2eb7aa2e83fb3b00d21703eac1fdcd250`，包 `https://aka.doubaocdn.com/s/TF4yllfLpI`。
+## VYG-AL00 donor 全量包审计（2026-12-23，离线）
+- **样本**：VYG-AL00 / AL30（Mate 80 Pro 系列）dbankcdn 全量 BASE；cust `207.0.0.130(C00)`、system `207.0.0.070`、versionCode 20700130，2026-12-02 打包。
+- **版本/API 判定**：官方清单 Mate 80 基线 `6.0.0.130(SP8…)` 起即 HarmonyOS 6 / API23；本包 `207.0.0.130` 对应 **HarmonyOS 7.0.0.130**，**运行时 API ≥23 ≥ 本工程 NDK API20**，满足"NDK 头 ≤ 运行时"硬约束，方向正确可入库。
+- **解包链路**：`update.bin` 无标准 `0x55AA5AA5` 子块头，为 hisi 私有 manifest 容器；用 `SimomYung/unpack_huawei_package` 解析 65 组件表，按偏移/大小抽出 5 个 EROFS（system/chip_prod/sys_prod/vendor/anco_hmos）。
+- **三件套已定位并核架构**：`libace_napi.z.so`（platformsdk）、`libace_ndk.z.so`（顶层）、`libsurface.z.so`（chipset-sdk-sp 真实库）；5 个已抽库全部 `ELF 64-bit aarch64 stripped`，NEEDED 闭包已列。
+- **待办**：成批抽视口/napi 依赖库跑 `check_oh_closure.py` 全量闭包；定位 `OH_ArkUI_*`/`OH_NativeXComponent_*` 归属库（候选 `libace_compatible_components.z.so`/`libace_engine_pa_ark.z.so`/`libarkruntime.so`）；入库前五项审计回填。完整实测见快照 `profiles/xiaomi/munch/ROUTE1-DONOR-HMOS-OTA.md`。
+
+## 源码快照（20261223 r39，当前基线）
+- `route1-src-20261223-r39.tar.gz`（307345B，101 文件），sha256 `31bdea45e2f46e4ca25dad5080cd3ea2e61b03d206900294dcc0dca8fb40d7e8`；CDN 短链待上传。
+- 含 bsp/（device.yaml、HARDWARE.md、PROP-ABI-VERIFY.md、viewport/ 协议头+自测+桥核心+G4 桥设计、fs 脚本、sidecar-services.cfg、SELinux cil 占位、探针/sidecar/宿主桥/napi 骨架源码、构建/打包脚本、hap-signer 11 源文件 + `gen-test-certs.sh`）+ hybris/ 桥接源码 + 拆解文档；`MANIFEST.sha256` 清单可逐项校验。
+- 不含 devlibs 厂商 .so、工具链、内核头、内核副本（按 REBUILD.md 从持久卷保留或真机重拉）；测试私钥 `certs/` 不入库。
+- r38 基线（已被取代）：303733B/100 文件，sha `4119038cbd2fcc324f38ef1fb7bd0194ef91a62a59aa2a580ee52718bbaf403a`。
+- r37 基线（已被取代）：262991B/89 文件，sha `d54943835065cb66d274f5521a5186fb09703e19d10cff78e8aace77b1d38933`。
 
 ## 硬约束
 不回退 A14/A15 LineageOS/crDroid；不走 GSI/DSU；不用双槽 B 位或覆盖替换；
