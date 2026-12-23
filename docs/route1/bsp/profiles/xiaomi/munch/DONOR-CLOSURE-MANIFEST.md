@@ -1,0 +1,86 @@
+# VYG donor 首期视口/napi 子集闭包清单（2026-12-23，r42）
+
+> 供体：VYG-AL00（Mate 80 Pro 系列）全量 BASE，HarmonyOS 7.0 / API≥23 ≥ NDK API20。
+> 审计落盘：`/home/user/harmony-munch/donor-hmos/audit-vyg/system-lib64/`（48 个 aarch64 ELF，0 非架构）。
+> 本清单按依赖分层裁剪；**首期 sidecar 只取视口/napi 桩子集**，ArkTS 运行时与 ArkUI 组件树不进第一版供体。
+> 合规：donor 闭源库仅本机移植研究，不二次打包、不分发、不随公开仓库上传。
+
+## A. 入口层（首期必带，napi/视口桩直接链接）
+
+| 库 | 分区路径 | 大小(B) | 说明 |
+| :--- | :--- | ---: | :--- |
+| `libace_ndk.z.so` | `/system/lib64/` | 1541608 | OH_NativeXComponent_* 44 符号（与桩一一对应）+ OH_ArkUI_* |
+| `libace_napi.z.so` | `/system/lib64/platformsdk/` | 676264 | napi 模块注册 |
+| `libsurface.z.so` | `/system/lib64/chipset-sdk-sp/` | 672624 | NativeWindow（native_window/native_buffer 符号落点） |
+| `libnative_vsync.so` | `/system/lib64/` | 31336 | OH_NativeVSync（宿主桥已去 OH 化，留供体侧备用） |
+
+## B. 渲染 / 窗口闭包（首期必带）
+
+| 库 | 分区路径 | 大小(B) |
+| :--- | :--- | ---: |
+| `librender_service_client.z.so` | `/system/lib64/` | 4291776 |
+| `librender_service_base.z.so` | `/system/lib64/` | 10599344 |
+| `lib2d_graphics.z.so` | `/system/lib64/` | 2720040 |
+| `libskia_canvaskit.z.so` | `/system/lib64/` | 11673632 |
+| `libcolor_manager.z.so` | `/system/lib64/` | 25416 |
+| `libbuffer_handle.z.so` | `/system/lib64/chipset-sdk-sp/` | 12184 |
+| `libdisplay_buffer_hdi_impl_v1_4.z.so` | `/system/lib64/chipset-sdk-sp/` | 103304 |
+| `libimage_native.z.so` | `/system/lib64/platformsdk/` | 1573384 |
+| `libpixelmap.so` | `/system/lib64/ndk/` | 79512 |
+| `libpixelmap_wrapper.z.so` | `/system/lib64/platformsdk/` | 12856 |
+| `libframe_analyzer.z.so` | `/system/lib64/` | 49720 |
+| `libframe_ui_intf.z.so` | `/system/lib64/` | 21696 |
+
+## C. 基础工具闭包（首期必带）
+
+| 库 | 分区路径 | 大小(B) |
+| :--- | :--- | ---: |
+| `libutils.z.so` | `/system/lib64/chipset-sdk-sp/` | 246360 |
+| `libipc_single.z.so` | `/system/lib64/platformsdk/` | 566688 |
+| `libeventhandler.z.so` | `/system/lib64/chipset-sdk-sp/` | 320248 |
+| `libhilog.so` | `/system/lib64/platformsdk/` | 24656 |
+| `libhilog_inner.so` | `/system/lib64/` | 296640 |
+| `libffrt.so` | `/system/lib64/ndk/` | 869064 |
+| `libhitrace_meter.so` | `/system/lib64/chipset-sdk-sp/` | 80936 |
+| `libhitracechain.so` | `/system/lib64/chipset-sdk-sp/` | 29992 |
+| `libbegetutil.z.so` | `/system/lib64/chipset-sdk-sp/` | 158944 |
+| `libhisysevent.z.so` | `/system/lib64/chipset-sdk-sp/` | 80496 |
+| `libconfigpolicy_util.z.so` | `/system/lib64/chipset-sdk-sp/` | 11808 |
+| `libcjson.z.so` | `/system/lib64/chipset-sdk-sp/` | 34080 |
+| `libsec_shared.z.so` | `/system/lib64/chipset-sdk-sp/` | 63048 |
+| `libunwinder.z.so` | `/system/lib64/chipset-sdk-sp/` | 300672 |
+| `libucollection_client.z.so` | `/system/lib64/chipset-sdk-sp/` | 87160 |
+| `libhmicuuc.z.so` | `/system/lib64/platformsdk/` | 2490296 |
+| `libuv.so` | `/system/lib64/platformsdk/` | 226088 |
+| `libhistogrammanager.z.so` | `/system/lib64/` | 27648 |
+| `libnative_drawing_ndk.z.so` | `/system/lib64/` | 571176 |
+| `libdrawable_descriptor.z.so` | `/system/lib64/platformsdk/` | 87504 |
+| `libqos.so` | `/system/lib64/ndk/` | 9160 |
+| `libconcurrent_task_client.z.so` | `/system/lib64/` | 77352 |
+| `libudmf.so` | `/system/lib64/ndk/` | 287472 |
+| `libudmf_client.z.so` | `/system/lib64/platformsdk/` | 1039360 |
+
+## D. 框架服务深层（首期可选，rs_client 栈按需；真机供体打包时按未定义符号裁剪）
+
+| 库 | 分区路径 | 大小(B) |
+| :--- | :--- | ---: |
+| `libapp_manager.z.so` | `/system/lib64/platformsdk/` | 1195512 |
+| `libappexecfwk_base.z.so` | `/system/lib64/platformsdk/` | 2033232 |
+| `libsamgr_proxy.z.so` | `/system/lib64/chipset-sdk-sp/` | 213568 |
+| `libressched_client.z.so` | `/system/lib64/chipset-sdk-sp/` | 245096 |
+
+## E. ArkTS 运行时 / ArkUI 对照（首期不带，仅审计对照，不进第一版供体）
+
+| 库 | 分区路径 | 大小(B) | 说明 |
+| :--- | :--- | ---: | :--- |
+| `libarkruntime.so` | `/system/lib64/` | 13671800 | ArkTS 运行时，首版桩不加载 |
+| `libark_jsruntime.so` | `/system/lib64/platformsdk/` | 13878344 | JS 运行时，首版桩不加载 |
+| `libace_compatible_components.z.so` | `/system/lib64/` | 7328880 | ArkUI 兼容组件 |
+| `libace_engine_pa_ark.z.so` | `/system/lib64/` | 433224 | Ark 引擎 PA |
+
+## 待办（供体打包阶段）
+
+- [ ] 按 A/B/C 清单在侧树根盘建 OH lib64 目录，loaderconfig 指向；D 组按真机未定义符号裁剪。
+- [ ] 隔离：donor OH libc（musl 系）仅在 sidecar 自己挂载命名空间加载，不得混入宿主 Android bionic 路径。
+- [ ] 成批抽取后跑 `tools/check_oh_closure.py` 全量基线，核对未定义符号 0 泄漏到宿主 bionic。
+- [ ] E 组 ArkTS/ArkUI 库留作后续应用渲染阶段再评估，首版不打包。
