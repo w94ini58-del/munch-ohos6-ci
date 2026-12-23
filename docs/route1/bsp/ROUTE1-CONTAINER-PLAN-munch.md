@@ -225,7 +225,7 @@
 
 ### 8.3 对 munch 落地路线的修订（对照 dijun 参照）
 1. **放弃完整 PID1 容器形态**：PID_NS/USER_NS 关闭，做不了 dijun `ns_init` 那种隔离子进程容器；
-2.   采用 **dijun sidecar 模型**——共享宿主 PID/USER，仅 `unshare(NEWNS)`（+可选 NEWNET/NEWUTS）+ cgroup2 冻结。
+   采用 **dijun sidecar 模型**——共享宿主 PID/USER，仅 `unshare(NEWNS)`（+可选 NEWNET/NEWUTS）+ cgroup2 冻结。
 2. **去掉 BPF 设备守卫**：cgroup device 控制器关闭，节点访问控制改靠节点权限位 + SELinux 策略，不移植 `BPF_CGROUP_DEVICE`。
 3. **存储桥**：FUSE passthrough 不可用，用 MS_BIND 直通或普通 fuse；sidecar 镜像优先 erofs loop，回退 ext4/f2fs 目录。
 4. **属性区**：必须对本机 A17 bionic `libc.so` 复核 `__properties__` ABI（参照 OS4.0.5.0 常量不能直接套）。
