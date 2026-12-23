@@ -357,7 +357,7 @@ static void jpoint_double(jpoint_t *r, const jpoint_t *p) {
 
     fp_sqr(&x3, &m);
     fp_add(&two_s, &s, &s);
-    fp_sub(&x3, &x3, two_s);
+    fp_sub(&x3, &x3, &two_s);
 
     fp_sqr(&y4, &y2);
     fp_add(&eight_y4, &y4, &y4);
