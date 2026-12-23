@@ -22,10 +22,11 @@ LOG="$B/logs"
 QEMU="$B/toolchain/qemu/x/usr/bin/qemu-aarch64-static"
 GCC=aarch64-linux-gnu-gcc
 STRIP=aarch64-linux-gnu-strip
+HOST_GCC=gcc
 CFLAGS="-static -O2 -Wall -Wextra -D_GNU_SOURCE -std=c11"
 
 mkdir -p "$TOOLS" "$LOG"
-[ "${1:-}" = "--clean" ] && rm -f "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/libmunch_viewport.z.so"
+[ "${1:-}" = "--clean" ] && rm -f "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/libmunch_viewport.z.so" && rm -rf "$TOOLS/hap-signer/build"
 
 echo "[1/7] 编译 munch_sidecar_init"
 $GCC $CFLAGS -o "$TOOLS/munch_sidecar_init" "$TOOLS/munch_sidecar_init.c"
@@ -80,7 +81,18 @@ else
   echo "  [skip] OH NDK 不在持久卷，跳过 OH .so 链接与闭包审计"
 fi
 
-echo "[8/8] 产物校验"
-file "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi"
-ls -l "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi"
+echo "[8/9] 编译主机侧 HAP 签名工具 munch_hap_signer（x86 主机 gcc，仅 libc，不链 OpenSSL/zlib）"
+SIG="$TOOLS/hap-signer"
+mkdir -p "$SIG/build/test"
+$HOST_GCC -O2 -Wall -Wextra -std=c11 -I"$SIG" -o "$SIG/build/munch_hap_signer" \
+    "$SIG/dijun_hap_signer.c" "$SIG/cms_pkcs7.c" "$SIG/codesign_block.c" \
+    "$SIG/profile_gen.c" "$SIG/sha256_p256.c" "$SIG/zip_inflate_hap.c"
+# 优雅降级自测：空/最小 zip 必须走 verify_err 分支退出，不得崩溃/段错误
+: > "$SIG/build/test/empty.hap"
+"$SIG/build/munch_hap_signer" --in "$SIG/build/test/empty.hap" --verify-codesign-struct-only 2>"$LOG/hap-signer-deg.out" || true
+grep -qE "verify_err|signer_err" "$LOG/hap-signer-deg.out" || { echo "致命：hap-signer 优雅降级未命中错误分支"; exit 1; }
+
+echo "[9/9] 产物校验"
+file "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$SIG/build/munch_hap_signer"
+ls -l "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$SIG/build/munch_hap_signer"
 echo "OK: BSP 工具离线构建完成"
