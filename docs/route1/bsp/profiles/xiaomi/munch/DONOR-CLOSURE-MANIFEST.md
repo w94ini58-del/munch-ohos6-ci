@@ -1,4 +1,4 @@
-# VYG donor 首期视口/napi 子集闭包清单（2026-12-23，r42）
+# VYG donor 首期视口/napi 子集闭包清单（2026-12-23，r44）
 
 > 供体：VYG-AL00（Mate 80 Pro 系列）全量 BASE，HarmonyOS 7.0 / API≥23 ≥ NDK API20。
 > 审计落盘：`/home/user/harmony-munch/donor-hmos/audit-vyg/system-lib64/`（48 个 aarch64 ELF，0 非架构）。
@@ -78,9 +78,22 @@
 | `libace_compatible_components.z.so` | `/system/lib64/` | 7328880 | ArkUI 兼容组件 |
 | `libace_engine_pa_ark.z.so` | `/system/lib64/` | 433224 | Ark 引擎 PA |
 
+## 闭包基线（2026-12-23，r43 实测，48 库）
+
+- **入口库直接 NEEDED 全部闭环**：`libace_ndk / libace_napi / libsurface / libnative_vsync` 的一级
+  NEEDED 均落在已抽集内（libc/libc++/clang_rt 为基础豁免）。
+- **桩库方向**：`libmunch_viewport.z.so` 未定义 39，OH 池满足 36、C/pthread 基础 3，疑似泄漏 **0**。
+- **二级/三级缺口（未抽，首版不直接加载，记录备查）**：rs_base/skia/2d_graphics/image_native 等
+  B/C 层再往下引一批 HDI proxy、image/codec、dfx、分布式、密码学库（约 60 个 SONAME）；首版帧由
+  宿主 compositor 合成，不进这条深链。真机供体打包时按未定义符号二次裁剪。
+- **⚠ 级联风险（打包阶段必须决策）**：`libace_napi.z.so` 直接 NEEDED `libark_jsruntime.so`（E 组
+  重运行时）。动态链接 dlopen 级联会强制拉取；首版若不经 ace_napi、只走 surface/XComponent 薄桩，
+  可规避拉起 jsruntime；保留两条裁剪路线待真机运行时验证。
+
 ## 待办（供体打包阶段）
 
 - [ ] 按 A/B/C 清单在侧树根盘建 OH lib64 目录，loaderconfig 指向；D 组按真机未定义符号裁剪。
 - [ ] 隔离：donor OH libc（musl 系）仅在 sidecar 自己挂载命名空间加载，不得混入宿主 Android bionic 路径。
 - [ ] 成批抽取后跑 `tools/check_oh_closure.py` 全量基线，核对未定义符号 0 泄漏到宿主 bionic。
+- [ ] 决策 ace_napi→ark_jsruntime 级联：薄桩绕开 napi 桥，还是首版带 E 组运行时。
 - [ ] E 组 ArkTS/ArkUI 库留作后续应用渲染阶段再评估，首版不打包。
