@@ -103,7 +103,7 @@
 | Modem / RIL | Qualcomm modem（Q6 固件在 modem 分区） | `qcrild`（×2）；`/dev/ipa`（`vendor_ipa_dev`）；`rmnet_data0..6` + `rmnet_ipa0` + `rmnet_mhi0` | 实测 | 数据通道 IPA；侧车服务 `ril_modem` 映射 qcrild |
 | 相机 | Qualcomm ISP（msm_camera） | `cameraserver`、`android.hardware.camera.provider@2.4-service_64`；V4L2 映射见下 | 实测 | 首期借宿主相机；NV12 DMA-BUF 按需桥接 |
 | 音频 | QDSP6 / ADSP（audio DSP） | `audioserver`、`android.hardware.audio.service`、`adsprpcd`、`uaudio_svc`；`/dev/adsprpc-smd`（`vendor_qdsp_device`） | 实测 | `/proc/asound` 无 ALSA 卡可见；音频经 ADSP 子系统 RPC |
-| WiFi | **QCA6390（WCN6855）**，Wi-Fi 6，2.4G/5G，max 1200 Mbps；驱动 `cnss_pci`，平台节点 `b0000000.qcom,cnss-qca6390` | 固件 `/vendor/firmware/wlan/qca_cld/qca6390/{wlan_mac.bin,WCNSS_qcom_cfg.ini}`；接口 `wlan0`/`p2p0`/`wifi-aware0`；`cnss-daemon` running | 实测 | 厂商目录另含未启用 qca6490 备用 bundle；DT 节点确认为 cnss-qca6390 |
+| WiFi | **QCA6390（WCN6855）**，Wi-Fi 6，2.4G/5G，max 1200 Mbps；驱动 `cnss_pci`，平台节点 `b0000000.qcom,cnss-qca6390` | 固件 `/vendor/firmware/wlan/qca_cld/{WCNSS_qcom_cfg.ini,qca6390,qca6490}`；接口 `wlan0`/`p2p0`/`wifi-aware0`；`cnss-daemon` running | 实测 | 2026-12-23 真机复核：`/sys/class/net/wlan0/device/uevent` PCI_ID `17CB:1101`，subsys `17CB:0108`，OF_FULLNAME `/soc/qcom,pcie@1c00000/pcie0_rp/cnss_pci`；qca6490 为备用 bundle；DT 节点 cnss-qca6390 |
 | 蓝牙 | QCA6390 集成 BT，LE Audio SWB，A2DP/HFP/ASHA/BAP 全开 | 平台节点 `vendor:bt_qca6390`；`bluetooth_a/b` 分区；`btpower` | 实测 | 固件节点随 modem 子系统加载 |
 | NFC | **带 NFC**，NXP NQ 方案 | `/dev/nq-nci`（`nfc_device`）；`nqnfc_2_0_hal_service`（running）；`ro.nfc.port=I2C` | 实测 | 之前“批次无 NFC”猜测已排除；secure NFC 开启 |
 | 指纹 | 屏下 goodix | `/dev/goodix_fp`（`fingerprint_device`）；`ro.boot.fpsensor=goodix`，`ro.hardware.fp.vendor=fpc,goodix` | 实测 | 首期不接入 OH；goodix 驱动 |
