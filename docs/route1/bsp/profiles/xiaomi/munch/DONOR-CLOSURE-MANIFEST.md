@@ -111,3 +111,26 @@
 - [ ] 成批抽取后跑 `tools/check_oh_closure.py` 全量基线，核对未定义符号 0 泄漏到宿主 bionic。
 - [ ] 决策 ace_napi→ark_jsruntime 级联：改原生桩不链 ace_napi 规避 jsruntime，还是保留 napi 入口并带 E 组运行时及其三级缺口。
 - [ ] E 组 ArkTS/ArkUI 库留作后续应用渲染阶段再评估，首版不打包。
+
+## 闭包收敛与 NDK 符号覆盖（r59，2026-12-23 复核）
+
+- 补抽后审计库：merged **414**（基线 48 + extra 365 aarch64 ELF），`donor_closure_scan.py` 复核
+  **0 未抽 SONAME**，extra 目录 0 非 ELF 文本。
+- 补抽 NDK 封装/对齐库（system.img，regular ELF）：`libnative_drm.so`、`libnative_window_manager.so`、
+  `libnative_color_space_manager.so`、`libohinput.so`、`libsync_fence.z.so`；软链别名
+  `libnative_window.so`/`libnative_buffer.so` → `libsurface.z.so`（基线），
+  `libnative_fence.so` → `libsync_fence.z.so`。
+- NDK 桩导出符号在 donor 真机实现中覆盖核对（桩 FUNC / 真机 FUNC，桩有真机缺）：
+
+| NDK 桩 | donor 实现 | 桩 | 真机 | 缺 |
+|---|---|---:|---:|---:|
+| libnative_drm.so | libnative_drm.so | 36 | 212 | 0 |
+| libnative_window_manager.so | libnative_window_manager.so | 54 | 207 | 0 |
+| libnative_color_space_manager.so | libnative_color_space_manager.so | 9 | 17 | 0 |
+| libnative_window.so | libsurface.z.so | 35 | 1033 | 0 |
+| libnative_buffer.so | libsurface.z.so | 16 | 1033 | 0 |
+| libnative_fence.so | libsync_fence.z.so | 7 | 133 | 0 |
+
+- 结论：图形/窗口面 OH NDK C 桩导出符号在 donor 实现中**全部覆盖（0 缺失）**，真机导出为超集；
+  链接期用桩符号、运行期由 donor 实现解析。遗留：`libnative_drawing` 桩名 → 真机
+  `libnative_drawing_ndk.z.so` 别名映射需在 ld/loaderconfig 登记；fence 所有权随帧泵对接再验。
