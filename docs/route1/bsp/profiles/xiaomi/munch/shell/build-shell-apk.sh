@@ -1,54 +1,73 @@
 #!/bin/bash
-# 最小宿主壳 APK 打包（路径甲）。
+# 最小宿主壳 APK 打包（路径甲，完整离线链：aapt2 + javac + d8 + zip + zipalign + apksigner）。
 #
-# 产物：shell/build/munch-ohos-shell.apk（含 lib/arm64-v8a/libmunch_nw.so）
+# 产物：shell/build/munch-ohos-shell.apk（含 classes.dex + lib/arm64-v8a/libmunch_nw.so）
 #
-# 前置（持久卷，离线）：
-#   - Android SDK build-tools：aapt2 / d8 / apksigner / zipalign
-#   - android.jar（platform stub，javac 编译 MainActivity/NwBridge 用）
-# 工具未到位时本脚本 skip，不报错退出；待 build-tools 落持久卷后跑通。
+# 前置（持久卷，离线，由 setup-env.sh 登记）：
+#   - JDK17（javac/keytool）、android.jar、build-tools(aapt2/d8/zipalign/apksigner)
+#   - libmunch_nw.so 由 build-bsp-tools.sh [7b/9] 编出
+# 工具未到位时 skip 不报错退出。
 set -euo pipefail
 
 B=/home/user/harmony-munch
 SHELL="$B/build/bsp-munch/profiles/xiaomi/munch/shell"
 TOOLS="$B/build/bsp-munch/tools"
 BUILD="$SHELL/build"
-BT="${MUNCH_BUILD_TOOLS:-$B/toolchain/build-tools}"
+BT="${MUNCH_BUILD_TOOLS:-$B/toolchain/build-tools/android-14}"
 ANDROID_JAR="${MUNCH_ANDROID_JAR:-$B/toolchain/android-platform/android.jar}"
+KEYSTORE="${MUNCH_DEBUG_KS:-$B/toolchain/debug.keystore}"
 
-mkdir -p "$BUILD/libs/arm64-v8a" "$BUILD/gen"
-
-# 1) native 库已由 build-bsp-tools.sh 编出 libmunch_nw.so，拷贝进 APK lib 目录
-if [ -f "$TOOLS/libmunch_nw.so" ]; then
-  cp "$TOOLS/libmunch_nw.so" "$BUILD/libs/arm64-v8a/"
-else
-  echo "[shell] 警告：$TOOLS/libmunch_nw.so 缺失，先跑 build-bsp-tools.sh"; exit 1
-fi
-
-need=( "$BT/aapt2" "$BT/d8" "$BT/apksigner" )
+need=( "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" )
 miss=0
 for t in "${need[@]}"; do [ -x "$t" ] || miss=1; done
-if [ ! -f "$ANDROID_JAR" ]; then miss=1; fi
+[ -f "$ANDROID_JAR" ] || miss=1
+command -v javac >/dev/null 2>&1 || miss=1
 
 if [ "$miss" = "1" ]; then
-  echo "[shell] skip: build-tools/android.jar 未在持久卷就位（$BT / $ANDROID_JAR）"
-  echo "[shell] 待工具链落位后，标准步骤："
-  echo "  aapt2 link -o build/unsigned.apk -I $ANDROID_JAR --manifest AndroidManifest.xml"
-  echo "  javac -cp $ANDROID_JAR -d build/gen src/com/munch/ohos/*.java"
-  echo "  d8 --output build/dex build/gen/com/munch/ohos/*.class"
-  echo "  (把 classes.dex 与 lib/ 并入 unsigned.apk) && zipalign && apksigner sign"
+  echo "[shell] skip: 打包链未就位（BT=$BT JAR=$ANDROID_JAR javac=$(command -v javac || echo no)）"
   exit 0
 fi
 
-# 2) 链接 manifest（首期代码纯 SurfaceView，无自定义 res/布局）
+# 清理上一轮产物
+rm -rf "$BUILD"/*
+mkdir -p "$BUILD/lib/arm64-v8a" "$BUILD/gen" "$BUILD/dex"
+
+# 1) native 库入包（APK 内路径 lib/arm64-v8a/）
+if [ -f "$TOOLS/libmunch_nw.so" ]; then
+  cp "$TOOLS/libmunch_nw.so" "$BUILD/lib/arm64-v8a/"
+else
+  echo "[shell] 错误：$TOOLS/libmunch_nw.so 缺失，先跑 build-bsp-tools.sh"; exit 1
+fi
+
+# 2) aapt2 link（manifest + 生成 resources）
 "$BT/aapt2" link -o "$BUILD/unsigned.apk" -I "$ANDROID_JAR" \
     --manifest "$SHELL/AndroidManifest.xml"
 
-# 3) Java -> dex
-javac -cp "$ANDROID_JAR" -d "$BUILD/gen" \
+# 3) Java -> .class
+javac -source 17 -target 17 -cp "$ANDROID_JAR" -d "$BUILD/gen" \
     "$SHELL/src/com/munch/ohos/NwBridge.java" "$SHELL/src/com/munch/ohos/MainActivity.java"
-"$BT/d8" --output "$BUILD/dex" "$BUILD/gen/com/munch/ohos/"*.class
 
-# 4) 并入 dex 与 native 库，对齐 + 签名（骨架；签名证书复用 hap-signer 测试链思路）
-( cd "$BUILD" && cp unsigned.apk munch-ohos-shell.apk )
-echo "[shell] 骨架完成于 $BUILD/munch-ohos-shell.apk（签名/对齐待补）"
+# 4) .class -> classes.dex（d8 输出须为已存在目录；--lib 提供 android.jar 供 desugar）
+"$BT/d8" --lib "$ANDROID_JAR" --output "$BUILD/dex" $(find "$BUILD/gen" -name '*.class')
+
+# 5) 组装：base.apk 并入 classes.dex 与 native 库
+cp "$BUILD/unsigned.apk" "$BUILD/base.apk"
+( cd "$BUILD/dex" && zip -u -q "$BUILD/base.apk" classes.dex )
+( cd "$BUILD" && zip -u -q -r base.apk lib/ )
+
+# 6) zipalign（4 字节对齐）
+"$BT/zipalign" -f 4 "$BUILD/base.apk" "$BUILD/aligned.apk"
+
+# 7) 签名：首次生成自签 debug keystore（仅调试上屏用，禁止发布）
+if [ ! -f "$KEYSTORE" ]; then
+  keytool -genkeypair -v -keystore "$KEYSTORE" -alias androiddebugkey \
+      -keyalg RSA -keysize 2048 -validity 10000 \
+      -storepass android -keypass android \
+      -dname "CN=Android Debug,O=Android,C=US" || { echo "[shell] keystore 生成失败"; exit 1; }
+fi
+"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
+    --out "$BUILD/munch-ohos-shell.apk" "$BUILD/aligned.apk"
+
+echo "[shell] OK: $BUILD/munch-ohos-shell.apk"
+ls -l "$BUILD/munch-ohos-shell.apk"
+"$BT/apksigner" verify "$BUILD/munch-ohos-shell.apk" && echo "[shell] 签名验真通过"
