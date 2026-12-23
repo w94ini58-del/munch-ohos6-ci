@@ -83,12 +83,23 @@
 - **入口库直接 NEEDED 全部闭环**：`libace_ndk / libace_napi / libsurface / libnative_vsync` 的一级
   NEEDED 均落在已抽集内（libc/libc++/clang_rt 为基础豁免）。
 - **桩库方向**：`libmunch_viewport.z.so` 未定义 39，OH 池满足 36、C/pthread 基础 3，疑似泄漏 **0**。
-- **二级/三级缺口（未抽，首版不直接加载，记录备查）**：rs_base/skia/2d_graphics/image_native 等
-  B/C 层再往下引一批 HDI proxy、image/codec、dfx、分布式、密码学库（约 60 个 SONAME）；首版帧由
-  宿主 compositor 合成，不进这条深链。真机供体打包时按未定义符号二次裁剪。
+- **二级/三级缺口（未抽，首版不直接加载，记录备查）**：`tools/donor_closure_scan.py` 实测 48 库
+  引出 **99 个未抽 SONAME**（rs_base/skia/2d/image_native/udmf_client 为主），含 HDI proxy、
+  image/codec、dfx、分布式、密码学、vulkan/ffmpeg/media 重链；完整清单见
+  `donor-hmos/audit-vyg/closure-scan-r47.txt`。首版帧由宿主 compositor 合成，不进这条深链。
+  真机供体打包时按未定义符号二次裁剪。
 - **⚠ 级联风险（打包阶段必须决策）**：`libace_napi.z.so` 直接 NEEDED `libark_jsruntime.so`（E 组
   重运行时）。动态链接 dlopen 级联会强制拉取；首版若不经 ace_napi、只走 surface/XComponent 薄桩，
   可规避拉起 jsruntime；保留两条裁剪路线待真机运行时验证。
+
+## 版本 / API 级别判定（r47 回填）
+
+- 48 个库 `strings` 内**无显式 apilevel / syscap 整数字符串**；ArkUI 符号后缀（`NativeAnimateAPI_1` 等）
+  是组件树 API 版本，不是系统 API level，不能用作级别判定。
+- 系统级别以包元数据为准：cust `VERSION.mbn` = `VYG-LGRP1-CHN 207.0.0.130(SP8)`，versionCode
+  20700130，对应 HarmonyOS 7.0.0.130，运行时 API≥23。
+- 本工程 OH NDK 6.0.0.47 Beta1 / API-20；满足 **NDK 头 ≤ 运行时**硬约束（20 ≤ 23），方向可用。
+- 遗留：供体实际 API 编号未在库内留痕；成批上侧车后以真机 `check_oh_closure.py` 未定义符号复核为准。
 
 ## 待办（供体打包阶段）
 
