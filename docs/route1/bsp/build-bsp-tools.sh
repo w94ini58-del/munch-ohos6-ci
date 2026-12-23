@@ -92,6 +92,56 @@ $HOST_GCC -O2 -Wall -Wextra -std=c11 -I"$SIG" -o "$SIG/build/munch_hap_signer" \
 "$SIG/build/munch_hap_signer" --in "$SIG/build/test/empty.hap" --verify-codesign-struct-only 2>"$LOG/hap-signer-deg.out" || true
 grep -qE "verify_err|signer_err" "$LOG/hap-signer-deg.out" || { echo "致命：hap-signer 优雅降级未命中错误分支"; exit 1; }
 
+# 签名成功分支离线闭环：测试链 -> 签最小 HAP -> 完整链验真 -> 篡改负向
+if command -v openssl >/dev/null 2>&1; then
+  echo "  [8/9] 生成离线自测 P-256 测试链（自签测试 CA，禁止上真机）并跑签名/验真闭环"
+  bash "$SIG/gen-test-certs.sh" >"$LOG/hap-certs-gen.out" 2>&1 || { echo "致命：测试证书链生成失败"; exit 1; }
+  TESTDIR="$SIG/build/test/unsig"
+  rm -rf "$TESTDIR"; mkdir -p "$TESTDIR/libs/arm64-v8a"
+  cp "$TOOLS/libmunch_viewport.z.so" "$TESTDIR/libs/arm64-v8a/"
+  cat > "$TESTDIR/module.json" <<'JSON'
+{
+  "module": { "name": "entry", "type": "entry" },
+  "bundleName": "com.munch.viewport",
+  "bundleType": "app"
+}
+JSON
+  (cd "$TESTDIR" && zip -r -q ../test-unsigned.hap .)
+  "$SIG/build/munch_hap_signer" --in "$SIG/build/test/test-unsigned.hap" \
+      --out "$SIG/build/test/test-signed.hap" --cert-dir "$SIG/certs" \
+      --apl normal --profile-type release --bundle-name com.munch.viewport \
+      >"$LOG/hap-sign-sign.out" 2>&1 || { echo "致命：最小 HAP 签名失败"; exit 1; }
+  grep -q "SIGN_OK" "$LOG/hap-sign-sign.out" || { echo "致命：签名未命中 SIGN_OK"; exit 1; }
+  "$SIG/build/munch_hap_signer" --in "$SIG/build/test/test-signed.hap" \
+      --verify-only --cert-dir "$SIG/certs" >"$LOG/hap-sign-verify.out" 2>&1 || { echo "致命：完整验真失败"; exit 1; }
+  grep -q "VERIFY_OK" "$LOG/hap-sign-verify.out" || { echo "致命：完整验真未命中 VERIFY_OK"; exit 1; }
+  # 负向：翻转 native lib 一字节，codesign 哈希/merkle 必须失配并拒绝
+  cp "$SIG/build/test/test-signed.hap" "$SIG/build/test/test-tampered.hap"
+  python3 - "$SIG/build/test/test-tampered.hap" <<'PY'
+import struct, sys
+p = sys.argv[1]; b = bytearray(open(p,'rb').read())
+pos = 0
+while True:
+    pos = b.find(b"PK\x03\x04", pos)
+    if pos < 0: break
+    nlen = struct.unpack("<H", b[pos+26:pos+28])[0]
+    elen = struct.unpack("<H", b[pos+28:pos+30])[0]
+    name = b[pos+30:pos+30+nlen]
+    if name.startswith(b"libs/") and name.endswith(b".z.so"):
+        b[pos+30+nlen+elen] ^= 0xFF; break
+    pos += 1
+open(p,'wb').write(b)
+PY
+  if "$SIG/build/munch_hap_signer" --in "$SIG/build/test/test-tampered.hap" \
+        --verify-only --cert-dir "$SIG/certs" >"$LOG/hap-sign-tamper.out" 2>&1; then
+    echo "致命：篡改 native lib 后验真竟然通过（codesign 未生效）"; exit 1
+  fi
+  grep -qE "verify_err" "$LOG/hap-sign-tamper.out" || { echo "致命：篡改负向未命中 verify_err"; exit 1; }
+  echo "  [8/9] 签名/验真/防篡改闭环通过"
+else
+  echo "  [skip] openssl 不在环境，跳过测试链生成与签名闭环自测"
+fi
+
 echo "[9/9] 产物校验"
 file "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$SIG/build/munch_hap_signer"
 ls -l "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$SIG/build/munch_hap_signer"
