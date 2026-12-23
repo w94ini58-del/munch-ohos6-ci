@@ -19,7 +19,7 @@
 
 #define CSB_FSVERITY_MAGIC       0x1e3831abU
 #define CSB_HAP_INFO_MAGIC       0xc1b5cc66U
-#define CSB_NATIVE_LIB_MAGIC      0x0ed2e720U
+#define CSB_NATIVE_LIB_MAGIC     0x0ed2e720U
 
 #define CSB_MAX_NATIVE_LIBS      512U
 
