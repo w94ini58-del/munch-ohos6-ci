@@ -25,9 +25,10 @@ cp -a "$BSP/profiles/xiaomi" "$STAGE/bsp/profiles/"
 mkdir -p "$STAGE/bsp/tools"
 cp -a "$BSP/tools/"*.c "$STAGE/bsp/tools/"
 cp -a "$BSP/tools/"*.py "$STAGE/bsp/tools/" 2>/dev/null || true
-# hap-signer 主机侧签名工具源码（排除 build/ 产物）
+# hap-signer 主机侧签名工具源码（排除 build/ 产物与 certs/ 测试私钥）
 mkdir -p "$STAGE/bsp/tools/hap-signer"
 cp -a "$BSP/tools/hap-signer/"*.c "$BSP/tools/hap-signer/"*.h "$STAGE/bsp/tools/hap-signer/"
+cp -a "$BSP/tools/hap-signer/gen-test-certs.sh" "$STAGE/bsp/tools/hap-signer/"
 
 # 2) 已 curated 的 hybris 桥接源码快照
 cp -a "$HYB_SNAP/." "$STAGE/hybris/"
