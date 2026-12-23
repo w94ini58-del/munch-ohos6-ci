@@ -4,8 +4,13 @@
 > `bsp-munch/tools/hap-signer/`，主机 x86 gcc 编译产物
 > `hap-signer/build/munch_hap_signer`，纳入 `build-bsp-tools.sh` [8/9] 步骤，
 > 含空/最小 zip 优雅降级自测。默认证书目录已改为 munch 侧
-> `/data/virt_service/hap-certs`。struct-only 成功分支（VERIFY_CS_STRUCT_OK）
-> 待本地 HAP 树打包出尾部带 signing block 的真实 HAP 后再验。
+> `/data/virt_service/hap-certs`。
+>
+> **签名成功分支离线闭环已跑通**（2026-12-23）：闸门内用 `gen-test-certs.sh`
+> 生成自签测试 P-256 链（root→sub→app/prof，仅自测、禁上真机），签出最小 HAP
+> 后 `--verify-only` 完整链验真输出 `VERIFY_OK`（profile/app PKCS7 + codesign
+> 链到 root CA）；篡改 native lib 一字节负向用例被 codesign 哈希/merkle 拒绝
+> （`verify_err`，codesign `-20`）。struct-only 分支 `VERIFY_CS_STRUCT_OK` 仍保留。
 
 ## 1. 上游模块拆分（11 个文件，4856 行）
 
@@ -49,14 +54,17 @@
 1. ✅ 拷贝 11 个文件到 `bsp-munch/tools/hap-signer/`，保留 SPDX 头。
 2. ✅ 改默认证书目录为 munch 侧 `/data/virt_service/hap-certs`；`dijun_` 前缀保留（内部一致性，不影响功能）。
 3. ✅ 主机 x86 gcc 编译进离线闸门 [8/9]，含空/最小 zip 优雅降级自测；
-   struct-only 成功分支（`VERIFY_CS_STRUCT_OK`）待真实 HAP 后验。
-4. 对接本地 HAP 树：`hap/entry/src/main/module.json5`、`AppScope/app.json5` 的
-   bundleName/versionCode/API 与 `profile_gen` 解析字段对齐。
-5. 证书/CA 链来源待补：自测可用自签测试证书；真机侧签证书链按 OH 包安装规则另定。
+   并在闸门内跑通测试链→签名→完整链验真→篡改负向闭环（见头部状态）。
+4. ✅ 本地 HAP 树字段与 `profile_gen` 解析键核对兼容：`bundleName`（depth0 或
+   `app` 下 depth1）、`bundleType`、`module.type=entry`、`requestPermissions` 可选；
+   标准 HAP 条目名为 `module.json`（本地 `.json5` 打包时转纯 JSON）。
+5. 证书/CA 链来源待补：自测用 `gen-test-certs.sh` 自签测试链；真机侧签证书链
+   按 OH 包安装规则另定（测试私钥不得上真机/正式发布）。
 
 ## 5. 待核对项（donor/真机阶段）
 
-- [ ] codesign block 的 native lib 段（0x0ed2e720）是否覆盖我们 `libs/arm64-v8a/libmunch_viewport.z.so`。
+- [x] codesign block 的 native lib 段扫描 `libs/arm64-v8a/*.z.so`，自测 `cs_libs=1`；
+      段偏移(0x0ed2e720)与 fs-verity 覆盖范围待真机 HAP 反推复核。
 - [ ] APL 级别（normal / system_basic / system_core）与 sidecar 特权服务声明一致。
 - [ ] `--dist-type` 取值（app_gallery / os_integration 等）与 direct-install 链路匹配。
 - [ ] fs-verity Merkle 段与 OH 安装器校验规则一致；必要时对照真机 HAP 反推子块布局。
