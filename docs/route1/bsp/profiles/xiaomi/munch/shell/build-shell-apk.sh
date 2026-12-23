@@ -55,8 +55,10 @@ cp "$BUILD/unsigned.apk" "$BUILD/base.apk"
 ( cd "$BUILD/dex" && zip -u -q "$BUILD/base.apk" classes.dex )
 ( cd "$BUILD" && zip -u -q -r base.apk lib/ )
 
-# 6) zipalign（4 字节对齐）
-"$BT/zipalign" -f 4 "$BUILD/base.apk" "$BUILD/aligned.apk"
+# 6) zipalign：普通条目 4 字节对齐；-p 让未压缩 .so 按页对齐（老 build-tools 仅 -p）。
+#    16K 页 ZIP 对齐（zipalign -P 16）需 build-tools 35.0.0+；当前 4K 宿主内核
+#    extractNativeLibs 默认 true（解压加载），ZIP 对齐不阻断，上 16K 页内核前一并升级处理。
+"$BT/zipalign" -f -p 4 "$BUILD/base.apk" "$BUILD/aligned.apk"
 
 # 7) 签名：首次生成自签 debug keystore（仅调试上屏用，禁止发布）
 if [ ! -f "$KEYSTORE" ]; then
