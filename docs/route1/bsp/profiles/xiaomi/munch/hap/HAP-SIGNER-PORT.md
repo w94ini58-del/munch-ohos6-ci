@@ -1,8 +1,11 @@
 # HAP 签名工具移植评估（hap-signer，参照 PaeoniaOS/core）
 
-> 状态：**离线评估，未移植编译**。上游源码在持久卷
-> `paeonia-core/device-parts/control-center/pkg-direct-install/hap-signer/`。
-> 对应 G5 HAP 工具链项；donor 运行时与 OH 编译环境到位后移植。
+> 状态：**已移植编译进离线闸门**（2026-12-23，r38）。11 个源文件落在
+> `bsp-munch/tools/hap-signer/`，主机 x86 gcc 编译产物
+> `hap-signer/build/munch_hap_signer`，纳入 `build-bsp-tools.sh` [8/9] 步骤，
+> 含空/最小 zip 优雅降级自测。默认证书目录已改为 munch 侧
+> `/data/virt_service/hap-certs`。struct-only 成功分支（VERIFY_CS_STRUCT_OK）
+> 待本地 HAP 树打包出尾部带 signing block 的真实 HAP 后再验。
 
 ## 1. 上游模块拆分（11 个文件，4856 行）
 
@@ -38,15 +41,15 @@
 
 - 校验模式：`--verify-only` 验 profile/app sig/codesign 子块；
   `--verify-codesign-struct-only` 只做 codesign block 结构检查（输出 `VERIFY_CS_STRUCT_OK`）。
-- 上游默认证书目录 `/data/service/el1/public/dijun_hap_installd/certs`（O1 设备路径），
-  **移植时改为 munch 侧目录**。
+- 默认证书目录已由上游 O1 路径 `/data/service/el1/public/dijun_hap_installd/certs`
+  改为 munch 侧 `/data/virt_service/hap-certs`（`--cert-dir` 可覆盖）。
 
-## 4. 移植步骤（待 donor/编译环境到位后执行）
+## 4. 移植步骤（1–3 已完成，4–5 待本地 HAP 打包 / donor 阶段）
 
-1. 拷贝 11 个文件到 `bsp-munch/tools/hap-signer/`（或 `hap/` 旁），保留 SPDX 头。
-2. 改默认证书目录为 munch 侧路径；去除 `dijun_` 符号前缀或保留别名（不影响功能）。
-3. 先用主机 x86 gcc 编译（离线闸门内加一个签名工具构建目标），跑
-   `--verify-codesign-struct-only` 对构造的样例 HAP 做结构自测。
+1. ✅ 拷贝 11 个文件到 `bsp-munch/tools/hap-signer/`，保留 SPDX 头。
+2. ✅ 改默认证书目录为 munch 侧 `/data/virt_service/hap-certs`；`dijun_` 前缀保留（内部一致性，不影响功能）。
+3. ✅ 主机 x86 gcc 编译进离线闸门 [8/9]，含空/最小 zip 优雅降级自测；
+   struct-only 成功分支（`VERIFY_CS_STRUCT_OK`）待真实 HAP 后验。
 4. 对接本地 HAP 树：`hap/entry/src/main/module.json5`、`AppScope/app.json5` 的
    bundleName/versionCode/API 与 `profile_gen` 解析字段对齐。
 5. 证书/CA 链来源待补：自测可用自签测试证书；真机侧签证书链按 OH 包安装规则另定。
