@@ -19,12 +19,15 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include "munch_vp_proto.h"
+#include "munch_ion_alloc.h"
 
 static int g_checks = 0, g_fails = 0;
 #define LP_CHECK(cond, label) do { \
@@ -124,8 +127,30 @@ static int connect_unix(const char *path)
     return fd;
 }
 
-/* 真机链路：连入 bridge，发一轮 HELLO/ALLOC/QUEUE/RELEASE。 */
-static int run_connect(const char *vp_sock)
+/* 分配真 ION dma-buf 帧缓冲并填纯色；成功返回 dma-buf fd（调用方 close），*len 回传字节数。
+ * 映射保持到帧发出后由探针 munmap；bridge 侧经 PRIME import 独立引用该 dma-buf。 */
+static int ion_alloc_frame(uint32_t abgr, int *out_fd, size_t *out_len)
+{
+    size_t len = (size_t)MUNCH_DISP_STRIDE_BYTES * MUNCH_DISP_HEIGHT;
+    int fd = -1;
+    int rc = munch_ion_alloc(len, &fd);
+    if (rc < 0) return rc;
+
+    uint32_t *p = (uint32_t *)mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED) { close(fd); return -errno; }
+    for (size_t i = 0; i < len / 4; ++i) p[i] = abgr;
+    msync(p, len, MS_SYNC);
+    __sync_synchronize();
+    munmap(p, len);
+
+    *out_fd = fd;
+    *out_len = len;
+    return 0;
+}
+
+/* 真机链路：连入 bridge，发一轮 HELLO/ALLOC/QUEUE/RELEASE。
+ * use_ion=1 时 QUEUE 带真 ION dma-buf；否则带 /dev/null mock fd。 */
+static int run_connect(const char *vp_sock, int use_ion, uint32_t color, int keep_sec)
 {
     int fd = connect_unix(vp_sock);
     if (fd < 0) { printf("{\"op\":\"connect\",\"rc\":%d}\n", fd); return 1; }
@@ -133,6 +158,14 @@ static int run_connect(const char *vp_sock)
 
     munch_vp_wire_msg_t m;
     int rc;
+    int frame_fd = -1;
+    size_t frame_len = 0;
+
+    if (use_ion) {
+        rc = ion_alloc_frame(color, &frame_fd, &frame_len);
+        if (rc < 0) { printf("{\"op\":\"ion_alloc\",\"rc\":%d}\n", rc); close(fd); return 1; }
+        printf("{\"op\":\"ion_alloc\",\"rc\":0,\"fd\":%d,\"bytes\":%zu}\n", frame_fd, frame_len);
+    }
 
     fill_default(&m);
     m.msg_type = MUNCH_VP_MSG_HELLO;
@@ -145,15 +178,22 @@ static int run_connect(const char *vp_sock)
     printf("{\"op\":\"alloc_slot\",\"rc\":%d}\n", rc);
     if (rc) goto out;
 
-    /* mock dmabuf：/dev/null fd 经 SCM_RIGHTS 附带（真机真实帧由宿主桥导入 ION/PRIME）。 */
-    int mock = open("/dev/null", O_RDONLY | O_CLOEXEC);
+    /* mock：/dev/null fd；ion：真 ION dma-buf fd，均经 SCM_RIGHTS 附带。 */
+    if (frame_fd < 0) frame_fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
     m.msg_type = MUNCH_VP_MSG_QUEUE_FRAME;
     m.frame_seq = 1;
+    m.slot_id = 0;
     m.flags = MUNCH_VP_FLAG_HAS_DMABUF_FD;
-    rc = send_frame(fd, &m, mock);
-    if (mock >= 0) close(mock);
+    rc = send_frame(fd, &m, frame_fd);
+    if (frame_fd >= 0) close(frame_fd);
+    frame_fd = -1;
     printf("{\"op\":\"queue_frame\",\"rc\":%d}\n", rc);
     if (rc) goto out;
+
+    if (use_ion && keep_sec > 0) {
+        printf("{\"op\":\"hold\",\"seconds\":%d}\n", keep_sec);
+        sleep((unsigned)keep_sec);
+    }
 
     m.msg_type = MUNCH_VP_MSG_RELEASE_SLOT;
     m.slot_id = 0;
@@ -162,6 +202,7 @@ static int run_connect(const char *vp_sock)
     printf("{\"op\":\"release_slot\",\"rc\":%d}\n", rc);
 
 out:
+    if (frame_fd >= 0) close(frame_fd);
     close(fd);
     return rc == 0 ? 0 : 1;
 }
@@ -204,7 +245,6 @@ static int run_selftest(void)
         MUNCH_VP_MSG_HELLO, MUNCH_VP_MSG_ALLOC_SLOT,
         MUNCH_VP_MSG_QUEUE_FRAME, MUNCH_VP_MSG_RELEASE_SLOT
     };
-    int got_fd = -1;
     for (int i = 0; i < 4; ++i) {
         munch_vp_wire_msg_t r;
         int fd_recv = -1;
@@ -231,7 +271,16 @@ static int run_selftest(void)
 int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--selftest") == 0) return run_selftest();
-    if (argc > 2 && strcmp(argv[1], "--connect") == 0) return run_connect(argv[2]);
-    fprintf(stderr, "vp_link_probe: --selftest | --connect <viewport.sock>\n");
+    if (argc > 2 && strcmp(argv[1], "--connect") == 0) return run_connect(argv[2], 0, 0, 0);
+    if (argc > 2 && strcmp(argv[1], "--ion") == 0) {
+        /* 可选第三参：ABGR8888 颜色（十六进制）；默认红 0x00FF0000。
+         * 可选第四参：驻留秒数（默认 6），帧留在槽位上屏供屏摄。 */
+        uint32_t color = 0x00FF0000u;
+        int keep = 6;
+        if (argc > 3) color = (uint32_t)strtoul(argv[3], NULL, 16);
+        if (argc > 4) keep = (int)strtol(argv[4], NULL, 10);
+        return run_connect(argv[2], 1, color, keep);
+    }
+    fprintf(stderr, "vp_link_probe: --selftest | --connect <sock> | --ion <sock> [abgr-color] [keep-sec]\n");
     return 2;
 }
