@@ -33,6 +33,7 @@ typedef struct {
     uint32_t cur_fb;
     int      master;      /* 1 = 已 SET_MASTER */
     int      last_errno;
+    char     last_step[24];   /* 最近失败的子步骤：set_master/prime/addfb2/addfb/setmode/flip */
     int      setcrtc_err_a, setcrtc_err_b;
     int      setcrtc_layout;      /* 0=还没试 1=4.19 老顺序可用 2=5.7+ 新顺序可用 */
     int      has_mode;            /* 1 = picked_modeinfo 已填 */
