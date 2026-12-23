@@ -8,6 +8,15 @@
 ;;
 ;; 节点类型分层与用途对照：../profiles/xiaomi/munch/sidecar-devices.json
 ;; 待在线复核：现有域列表、各节点真实 SELinux 上下文、既有 neverallow 与 seapp_contexts。
+;;
+;; 2026-12-23 真机落点实测（root）：/data/virt_service/ipc_run 下三条 socket 继承
+;;   `u:object_r:system_data_root_file:s0`（目录在 /data 下，未打专属标签），root 下
+;;   bind/connect 均未被拦截；shell(2000) 被拒。固化时有两条路线：
+;;   (a) 给落点目录/文件打专属 selabel（munch_virt_service_data / munch_sidecar_socket），
+;;       由 sidecar_init 建目录后 relabel，cil 里按专属 type 放行；
+;;   (b) 直接对 system_data_root_file 放行 bridge 域的 sock_file connect/create。
+;;   上线 Enforcing 前按选定路线复核 neverallow，下面 munch_sidecar_socket /
+;;   munch_virt_service_data 两条占位规则随 (a) 路线生效。
 
 ;; ---- munch_viewport_bridge：宿主视口桥域 ----
 ;; ION dma-buf / KGSL / KMS scan-out / uinput 触摸回灌 / binder 直通
