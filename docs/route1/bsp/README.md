@@ -59,7 +59,8 @@ sh   "$B/build/bsp-munch/profiles/xiaomi/munch/fs/munch_sidecar_fs.sh" --self-te
 deb 内落点为 `./bin/cpio`（非 `usr/bin/`），脚本已兼容两处；若闸门报 `cpio 不可用`，
 `dpkg-deb -x deb/cpio_*.deb toolchain/root/` 后确保 `toolchain/bin/cpio` 指向可执行文件即可。
 
-易失依赖 TBD：`toolchain/erofs-root/` 的 erofs-utils 1.5 是 x86-64 动态链接二进制，
-依赖宿主 `/lib` 的 `libselinux.so.1` / `liblz4.so.1` / `libpcre2-8.so.0`（这三个 deb 未缓存，
-`/usr`、`/lib` 被周期清空后可能起不来）；当前在位可用，失效时需从对应 deb 恢复或改为静态链接重建。
-`toolchain/pylibs/` 的 lz4/zstd 为纯 python wheel，PYTHONPATH 引入即可，不依赖宿主库。
+erofs 依赖自愈：`toolchain/erofs-root/` 的 erofs-utils 1.5 是 x86-64 动态链接二进制，
+非 libc 依赖（`libselinux.so.1` / `liblz4.so.1` / `libpcre2-8.so.0` / `libuuid.so.1`）已随二进制
+复制进 `erofs-root/lib/x86_64-linux-gnu/`，`setup-env.sh` 启动时把该目录加进 `LD_LIBRARY_PATH`；
+libc/ld 仍留宿主基础库（系统库，清空风险低）。`toolchain/pylibs/` 的 lz4/zstd 为纯 python
+wheel，PYTHONPATH 引入即可，不依赖宿主库。
