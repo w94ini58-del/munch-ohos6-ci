@@ -85,6 +85,7 @@ connectivity:
     daemon: "nqnfc_2_0_hal_service"
 
 # 真机 /dev 节点清单（2026-12-22 在线 ls -l；主设备号/权限/属主/上下文）
+# 节点分层（host_bridge / sidecar_core / sidecar_periph）与用途见同目录 sidecar-devices.json
 device_nodes:
   present:
     - path: "/dev/ion"
@@ -229,6 +230,16 @@ sidecar:
       host_daemons: ["nqnfc_2_0_hal_service"]
     fingerprint:
       host_daemons: ["goodix_fp"]
+  # OH NDK 桩名 → donor 落地库文件名别名映射（打包阶段 ld.config / nativeloader 登记用）。
+  # 核对依据：readelf 桩导出符号在 donor 实现库 0 缺失（r60 符号覆盖表）；donor 库多无 SONAME
+  # 段，按文件名做 SONAME，loaderconfig 需把桩名软链/别名指到目标库。
+  oh_library_aliases:
+    libnative_window.so:          libsurface.z.so
+    libnative_buffer.so:          libsurface.z.so
+    libnative_fence.so:           libsync_fence.z.so
+    libnative_drawing.so:         libnative_drawing_ndk.z.so
+    libGLESv2.so:                 libGLESv3.so
+    libffrt.z.so:                 libffrt.so
 
 selinux:
   target_mode: "permissive"        # 先 permissive 跑通，再收 enforcing；参照 dijun day-0 enforcing
