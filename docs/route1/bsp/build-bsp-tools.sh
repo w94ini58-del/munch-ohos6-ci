@@ -91,6 +91,7 @@ if [ -x "$NDK_BIN/aarch64-linux-android35-clang" ]; then
   "$NDK_BIN/aarch64-linux-android35-clang" --target=aarch64-linux-android35 \
       -fPIC -shared -O2 -Wall -Wextra -I"$TOOLS" \
       -Wl,-z,max-page-size=16384 \
+      -Wl,-z,common-page-size=16384 \
       -o "$TOOLS/libmunch_nw.so" "$TOOLS/munch_nw_bridge.c" \
       -lnativewindow -landroid -llog -lEGL -lGLESv2
   echo "  [ok] libmunch_nw.so 产出（JNI: attach/detach/renderSolid/isAttached）"
@@ -162,4 +163,8 @@ fi
 echo "[9/9] 产物校验"
 file "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/libmunch_nw.so" "$SIG/build/munch_hap_signer"
 ls -l "$TOOLS/munch_sidecar_init" "$TOOLS/probe-priv" "$TOOLS/munch_vp_selftest" "$TOOLS/munch_host_bridge" "$TOOLS/munch_viewport_napi" "$TOOLS/libmunch_nw.so" "$SIG/build/munch_hap_signer"
+# 16 KB ELF 对齐检查（仅动态共享库；静态探针/可执行不属官方 arm64-v8a 库检查范围）
+if [ -x "$TOOLS/check_elf_align.py" ]; then
+  python3 "$TOOLS/check_elf_align.py" "$TOOLS/libmunch_nw.so" || { echo "致命：libmunch_nw.so 未通过 16 KB ELF 对齐检查"; exit 1; }
+fi
 echo "OK: BSP 工具离线构建完成"
