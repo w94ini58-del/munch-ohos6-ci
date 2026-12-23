@@ -88,9 +88,12 @@
   image/codec、dfx、分布式、密码学、vulkan/ffmpeg/media 重链；完整清单见
   `donor-hmos/audit-vyg/closure-scan-r47.txt`。首版帧由宿主 compositor 合成，不进这条深链。
   真机供体打包时按未定义符号二次裁剪。
-- **⚠ 级联风险（打包阶段必须决策）**：`libace_napi.z.so` 直接 NEEDED `libark_jsruntime.so`（E 组
-  重运行时）。动态链接 dlopen 级联会强制拉取；首版若不经 ace_napi、只走 surface/XComponent 薄桩，
-  可规避拉起 jsruntime；保留两条裁剪路线待真机运行时验证。
+- **⚠ 级联风险（r48 核清，打包阶段必须决策）**：`libace_napi.z.so` 直接 NEEDED
+  `libark_jsruntime.so`（E 组重运行时）。实测核对：桩若以 **napi/HAP 模块**入口，注册链路本身
+  就要链 `libace_napi.z.so`，库链接级联会被强制拉起 jsruntime，**无法在链接层绕开**。可规避的
+  唯一路径是改用**原生桩**（不做 napi 模块，直接 ace_ndk + native_window 走 XComponent/native
+  window），不链 ace_napi；否则保留 napi 入口就得随 jsruntime 一并带上其三级缺口
+  （arkaotmanager/arktsbase/arktsziparchive/arktscompiler 等）。两条路线待真机运行时验证。
 
 ## 版本 / API 级别判定（r47 回填）
 
@@ -106,5 +109,5 @@
 - [ ] 按 A/B/C 清单在侧树根盘建 OH lib64 目录，loaderconfig 指向；D 组按真机未定义符号裁剪。
 - [ ] 隔离：donor OH libc（musl 系）仅在 sidecar 自己挂载命名空间加载，不得混入宿主 Android bionic 路径。
 - [ ] 成批抽取后跑 `tools/check_oh_closure.py` 全量基线，核对未定义符号 0 泄漏到宿主 bionic。
-- [ ] 决策 ace_napi→ark_jsruntime 级联：薄桩绕开 napi 桥，还是首版带 E 组运行时。
+- [ ] 决策 ace_napi→ark_jsruntime 级联：改原生桩不链 ace_napi 规避 jsruntime，还是保留 napi 入口并带 E 组运行时及其三级缺口。
 - [ ] E 组 ArkTS/ArkUI 库留作后续应用渲染阶段再评估，首版不打包。
