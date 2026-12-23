@@ -1,7 +1,10 @@
 package com.munch.ohos;
 
 import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -25,8 +28,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
 
         surfaceView = new SurfaceView(this);
+        surfaceView.setZOrderOnTop(true);
+        surfaceView.getHolder().setFormat(android.graphics.PixelFormat.TRANSLUCENT);
         setContentView(surfaceView);
         surfaceView.getHolder().addCallback(this);
     }
@@ -35,18 +41,20 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback {
     public void surfaceCreated(SurfaceHolder holder) {
         Surface surface = holder.getSurface();
         if (surface == null) return;
-        int rc = bridge.nativeAttach(surface);
-        if (rc == 0) {
-            bridge.nativeRenderSolid(SOLID_ABGR);
-        }
+        // 仅接管窗口；此时 BufferQueue 的 buffer 可能还是初始过渡尺寸，
+        // 不在 created 里填帧，等 surfaceChanged 几何稳定后再上纯色帧。
+        bridge.nativeAttach(surface);
     }
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        /* 几何变化后重绘一帧纯色；帧泵接入后替换为桥队列帧。 */
-        if (bridge.nativeIsAttached() == 1) {
-            bridge.nativeRenderSolid(SOLID_ABGR);
+        Surface surface = holder.getSurface();
+        if (surface == null) return;
+        if (bridge.nativeIsAttached() != 1) {
+            bridge.nativeAttach(surface);
         }
+        Log.i("munch_nw", "surfaceChanged w=" + width + " h=" + height + " fmt=" + format);
+        bridge.nativeRenderSolid(SOLID_ABGR);
     }
 
     @Override
