@@ -274,7 +274,7 @@ host-test 路径（闸门内）走既有 aarch64 gcc 静态编译，`-DMUNCH_HOS
 ### 9.7 宿主壳骨架落地（r56，路径甲离线）
 
 新增 `profiles/xiaomi/munch/shell/` 与 `tools/munch_nw_bridge.{c,h}`：
-- **native 桥 `libmunch_nw.so`**（NDK r27c，aarch64 shared）：接管 ANativeWindow（acquire/release）、几何查询、legacy `lock/unlockAndPost` 纯色帧上屏；JNI 导出 `nativeAttach/nativeDetach/nativeRenderSolid/nativeIsAttached`，`JNI_OnLoad` 注册到 `com/munch/ohos/NwBridge`。NEEDED 仅 libnativewindow/libdl/libc，无泄漏。
+- **native 桥 `libmunch_nw.so`**（NDK r27c，aarch64 shared）：接管 ANativeWindow（acquire/release）、几何查询；**纯色帧走 EGL**（`eglCreateWindowSurface`→`glClearColor`/`glClear`→`eglSwapBuffers`，buffer 尺寸由 SurfaceFlinger/gralloc 管理，native 不按高度自行写像素）。早期 legacy `ANativeWindow_lock`/`unlockAndPost` CPU 填帧在 munch HyperOS 几何失真（半高 dmabuf）越界 SIGSEGV，已弃用（见 9.10 旁注与真机 tombstone 29/30/31 现场）。JNI 导出 `nativeAttach/nativeDetach/nativeRenderSolid/nativeIsAttached`，`JNI_OnLoad` 注册到 `com/munch/ohos/NwBridge`。NEEDED：libnativewindow/libandroid/liblog/libEGL/libGLESv2/libdl/libc，无 bionic 宿主泄漏。
 - **Java 对接**：`NwBridge.java`（loadLibrary("munch_nw") + native 声明）、`MainActivity.java`（全屏 SurfaceView，surfaceCreated→attach→renderSolid，surfaceDestroyed→detach）。
 - **打包脚本** `build-shell-apk.sh`：aapt2 link + javac + d8 + 并入 dex/lib + 对齐签名；build-tools/android.jar 未就位时 skip 不报错。
 - **待 build-tools 落持久卷后**：编出最小壳 APK → 真机安装启动 → 屏摄确认纯色帧经宿主 composer 合成；再接 OH 帧泵与触摸回灌。
@@ -314,3 +314,42 @@ reader 线程单向收帧，无 RESP 回包。补强（协议向后兼容，72B 
 
 **遗留**：消费侧 napi 控制口协议层已落地（r63：HELLO/ALLOC→RESP 取 `slot_id` 解析闭环）；
 真机运行时到位后，按分配槽号 QUEUE_FRAME，接真实 bridge 控制口与帧泵。
+
+### 9.10 BufferHandle ABI 偏移核对（r63 初判，r66 反汇编实证修正）
+
+对照 NDK API20 头 `native_window/buffer_handle.h` 与 donor `libbuffer_handle.z.so`
+（VYG-AL00 / HarmonyOS 7.0.0.130，API≥23）反汇编：`AllocateBufferHandle`@0x22b8、
+`WriteBufferHandle`@0x24d8、`ReadBufferHandle`@0x26cc（aarch64-linux-gnu-objdump）。
+
+**donor 真机运行时实测布局（56B 头部，无 `key` 字段）**：
+
+| 偏移 | 字段 | 类型 | 反汇编证据 |
+|---|---|---|---|
+| 0x00 | fd | i32 | Allocate `str w8(-1),[x19]`；Write `[x19]` WriteBool+WriteFileDescriptor |
+| 0x04 | width | i32 | Write `[x19,#4]` WriteInt32 |
+| 0x08 | stride | i32 | Write `[x19,#8]` |
+| 0x0c | height | i32 | Write `[x19,#12]` |
+| 0x10 | size | i32 | Write `[x19,#16]` |
+| 0x14 | format | i32 | Write `[x19,#20]` |
+| 0x18 | usage | u64 | Write `[x19,#24]` WriteInt64 |
+| 0x20 | virAddr | ptr | 不序列化（Parcel 跳过） |
+| 0x28 | phyAddr | u64 | Write `[x19,#40]` WriteUint64 |
+| 0x30 | reserveFds | u32 | Allocate `stp w21,w20,[x19,#48]`；Write 计数 `[x19,#48]` |
+| 0x34 | reserveInts | u32 | Allocate 同 stp 高位；Write 计数 `[x19,#52]` |
+| 0x38 | reserve[] | i32[] | Allocate malloc=(fds+ints)*4+**0x38**；Write reserveFds 数组 `x19+0x38` lsl2 |
+
+**关键实证**：`AllocateBufferHandle` 分配大小 = (reserveFds+reserveInts)*4 + **0x38**，
+即头部固定 56B、柔性数组从 0x38 起；头部无独立 `key` 字段。
+
+**与 NDK 头的差异（版本差，非 proto 错）**：NDK API20 头 `buffer_handle.h` 在 virAddr 之后
+含 `int32_t key`(0x28)，phyAddr 被挤到 0x30（0x2c 填充），头部 64B；donor HarmonyOS 7
+运行时已无 `key`，phyAddr@0x28、reserve 计数前移到 0x30/0x34。字段序不同，对接时**以 donor
+真机反汇编为准**，不照 NDK 头重排。
+
+**proto 对齐结论**：`munch_ohos_buffer_handle_56b_t`（56B）偏移断言 virAddr@0x20、
+phyAddr@0x28、reserveFds@0x30、reserveInts@0x34，与 donor 实测一致，**无需按 NDK 64B 重定**。
+首期帧泵只附着 `bh->fd`(0x00，三方一致)；后续接 donor RenderService 缓冲时，phyAddr/reserve
+字段按上述 56B 偏移读写。
+
+> 修正注记：r63 初版曾按 NDK 头误判"proto 缺 `key`、须补字段并重排 64B"；r66 对 donor 真机库
+> 反汇编实证后纠正——proto 56B 布局本就对齐当前 donor 运行时，`key` 仅存在于 NDK 头另一版本。
