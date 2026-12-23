@@ -71,3 +71,6 @@ const struct vp_drm_ops *vp_mp_drm_ops(void)
 {
     return &mp_drm_ops;
 }
+
+int vp_mp_last_errno(void) { return g_mp.last_errno; }
+const char *vp_mp_last_step(void) { return g_mp.last_step; }

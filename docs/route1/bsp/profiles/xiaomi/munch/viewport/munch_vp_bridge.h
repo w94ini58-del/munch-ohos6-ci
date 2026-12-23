@@ -25,7 +25,8 @@ typedef enum {
     VP_SLOT_FREE       = 0,
     VP_SLOT_QUEUED     = 1,
     VP_SLOT_PRESENTED  = 2,
-    VP_SLOT_RELEASED   = 3
+    VP_SLOT_RELEASED   = 3,
+    VP_SLOT_FAILED     = 4
 } vp_slot_state_t;
 
 typedef struct {
@@ -63,7 +64,6 @@ struct vp_drm_ops {
 struct vp_touch_ops {
     int (*inject)(int action, uint32_t x_q16, uint32_t y_q16, uint32_t pressure_q16);
 };
-
 /* 初始化；shm 可为 NULL */
 void vp_bridge_init(vp_bridge_t *br, munch_vsync_shm_t *shm);
 
@@ -89,6 +89,10 @@ bool vp_touch_decode(const munch_vp_touch_frame_t *t, int *action,
 
 /* 发布一次 VSync 相位（present 线程 flip 成功后） */
 void vp_publish_vsync(vp_bridge_t *br, uint64_t ts_ns);
+
+/* DRM mp 层最近失败的 errno / 子步骤（vp_drm_mp.c 提供），供 bridge 日志定位 */
+int vp_mp_last_errno(void);
+const char *vp_mp_last_step(void);
 
 #ifdef __cplusplus
 }
