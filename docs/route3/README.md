@@ -1,19 +1,63 @@
-# Route 3 独立 OpenHarmony（K40S/munch）r144–r157 进展
+# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r196
 
-形态：自编 boot.img 裸 PID1 启动真实 OH 用户态，只复用 Android 下游 4.19.325 内核与驱动；只 `fastboot boot` 免写盘，原厂 Android 17 boot 未动。
+形态：自编 boot.img 裸 PID1 启动真实 OH 用户态，只复用 Android 下游 4.19.325 内核与 KGSL/ION/msm_drm 驱动；只 `fastboot boot` 免写盘，原厂 Android 17 的 `/boot` 未动。
 
 ## 已真机 PASS 的链路
-- r144–r147：显示/KGSL 基础打通，downstream msm_drm `/dev/dri/card0`，KGSL `/dev/kgsl-3d0`，ION `/dev/ion`；Mesa Turnip-KGSL 25.1.0 枚举 Adreno 650。
-- r148–r152：OH_Drawing 1080x2400 位图（r149 起零拷贝直写 ION dma-buf 纹理）→ Turnip 全屏采样 → ION 双缓冲 → KMS page-flip，57–60fps；r152 全屏 1:1 正向直出并四角 GPU/CPU 像素一致校验。
-- r153：桌面壳 4x4 应用网格 + 顶部状态栏 + 大号北京时间 + Dock，触摸选卡高亮。
-- r154–r155：UTC+8 日期进位；RTC 无效时用 cust(sda28) 尾部持久化 epoch，HTTP /settime 主机对时并持久化。
-- r156：磁贴打开独立应用页（CLOCK/NOTES/CALC 专属内容，其余 GPU 状态面板），BACK 返回桌面。
-- r157：NOTES 点选行高亮；CALC 表达式/结果与 12 键加减计算；自动巡演 NOTES→选行→BACK→CALC→1,2,-,5,= 显示 12-5=7。
+- r144–r147：downstream msm_drm `/dev/dri/card0`、KGSL `/dev/kgsl-3d0`（Adreno 650）、ION `/dev/ion`；Mesa Turnip-KGSL 25.1.0 枚举 Adreno 650。
+- r148–r152：OH_Drawing 1080x2400 位图（r149 起零拷贝直写 ION dma-buf 纹理）→ Turnip 全屏采样 → ION 双缓冲 → KMS page-flip，57–60fps；r152 全屏 1:1 正向直出，四角验证 UPRIGHT PASS。
+- r153–r155：4x4 桌面壳 + 状态栏 + 大号北京时间 + Dock + 页码点；UTC+8 日期进位；cust(sda28) 持久化 epoch + HTTP `/settime?epoch=` 主机对时，桌面显示正确北京时间。
+- r156–r157：磁贴打开独立应用页、BACK 返回；NOTES 点选行高亮；CALC 4x4 键盘表达式/结果；uinput 虚拟触摸自动巡演。
+
+## r158–r196：应用页与真实数据通道（逐轮真机 PASS，均自动 /reboot 回 Android）
+- r158–r159：CALC 改 4x4 键盘（12.5+3=15.5），界面清洁版。
+- r160–r161：SETTINGS 真实背光滑条 `/sys/class/panel0-backlight/brightness`（64..2047，RAW 1804 / 87%）。
+- r162–r163：MUSIC 播放进度页（NIGHT WALK）。
+- r164：PHOTOS 9 缩略图 + 大预览 + 白框选中。
+- r165：FILES 真实读取 `/data/munchlib` 目录列表（8 行真实文件、白框选中）。
+- r166：CALENDAR 真实月历（2027 JANUARY、31 天、TODAY 25、PREV/NEXT 翻月）。
+- r167–r170：PHONE 真实 `/proc`（RAM 819/7595MB、UPTIME、LOAD、8 核、KERNEL 4.19.325-cip131-st15-perf+、ARCH aarch64）。
+- r171–r172：CAMERA 扫描 `/dev/video*`（0 节点，NO CAMERA NODE / 0 VIDEO NODES + 绿色快门）。
+- r173–r181：验证 OH 内 loopback TCP 不可用（connect+write 成功、init 回 65B，UI FIONREAD 恒 0 / EAGAIN），改走本进程真实数据。
+- r182–r184：跨进程共享文件（init 写 `/ohos/data/munchlib/r3_live.txt` 成功，chroot 内 UI stat/open ENOENT）→ 弃用。
+- r185：BROWSER 改本进程实时读 `/proc` 组装 `LOCAL INFO 112 BYTES`（UPTIME/LOAD/MEM/TASKS/TIME UTC8）。
+- r186：BROWSER TIME 行显式 UTC+8；新增 WEATHER 页（`/sys/class/thermal` ENOENT）。
+- r187：WEATHER 回退 KGSL sysfs，chroot 内全 -1，init 外层能枚举 `/sys/class/kgsl/kgsl-3d0`。
+- r188：STORE 页 `SYSTEM INVENTORY LIVE`：真实计数 `/system/lib64`=2677、`/data/munchlib`=35、`/system/bin`=374；KGSL 在 chroot 仍 ENOENT。
+- r189：init 在 chroot 外代读 KGSL sysfs 成功（40.3℃ / 150MHz / 6%），写四路径成功，但 UI 全部 ENOENT。
+- r190：init 改写 `/ohos/dev/r3_sys.txt`，UI 侧仍 ENOENT。
+- r191：新增 init→UI 继承 fd 9 共享内存通道（`/ohos/tmp/.r3shm`，ftruncate 4096 + mmap MAP_SHARED，fork 前 `shm_ensure()`，子进程 dup2 到 9）。
+- r192：fstat 确认 fd 9 为 4096B 普通共享文件，但内容全 0。
+- r193：init 改 `pwrite(g_shm_fd, sb, sn, 0)` + 读回自检，确认文件内容写入；定位 r192 读到 0 是 UI 首读早于 init tick 1 首次写入。
+- r194：UI 进入 WEATHER/STORE/PHONE 页后每 1.5s 静默重读 fd 9。**WEATHER 显示真实 KGSL 传感器：ADRENO 650 GPU TEMP 39.9℃ / CLK 150MHz / BUSY 6%**。
+- r195：payload 扩展 `gpu_temp gpu_clk gpu_busy batt battst`，init 代读 `/sys/class/power_supply/battery/{capacity,status}`；**PHONE 显示 BATTERY 100% CHARGING（NODE INIT-SHM）+ 绿色电量条**。
+- r196：三个空壳页改为真实扫描页：GALLERY 扫描 `/system/lib64` + `/data/munchlib`（0 图片文件 / 共 2714 文件 / 9 格 EMPTY 占位）、VIDEO 扫描 `/dev/video*` 与 `/dev/dri` 节点数、MAPS 扫描 `/dev` gnss/gps/location 节点（无则离线网格 `NO GNSS NODE`）。**16 个磁贴全部为真实页面，通用空壳清零**。
 
 ## 关键源码（持久卷 /home/user/harmony-munch/build/route3）
-route3-init.c、munch_oh_gpu_ui.c、oh_touchtest.c、munch_drm_present.c、mk-route3-img.py；着色器 ../gpu/vkcomp/comp.{vert,frag}。
-镜像 r157 sha256 a6d4d43604ff2e5ebe3ec5bbc49498e5990ee9bca35fe80675ba554609a36841；r156 8ea17a7c7756102373dbdfce454aea804ecb3acbf1c5173ec19939961450594a。
+- `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道。
+- `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/CALC/STORE/GALLERY/VIDEO/MAPS）。
+- `oh_touchtest.c`：uinput 虚拟触摸，当前巡演 `tap(630,1548,"open-gallery")`。
+- `munch_drm_present.c`、`mk-route3-img.py`：KMS present 与 boot 镜像打包（kernel + bz2 initramfs，固定 201,326,592B）。
+- 着色器 `../gpu/vkcomp/comp.{vert,frag}`。
+
+## 镜像 sha256（r186–r196，均真机 PASS + 自动 reboot）
+- r186 c1df42153fe91e4d2f6429e87080cf141d8f78850714f663655a663281c14593
+- r187 c56f2bc561504c7c3fe16bc3652068af3e1d26b7a38eebe304bb129eb7d8713c
+- r188 c376694261e292c888f0eaef731debe6abf0dff44370f25a874746f3babb60d2
+- r189 98c0d80ae8d831981f7d6f34e27fa6a2bf06a1234d20bc446e52d4c771f05428
+- r190 fdf5fcd408341a9355e93583b7f6544b4b8a5deeaee895af2e1d047711624f54
+- r191 db6b683672930fc3856cffe29432ddb375c710d531561cc9740294c14bdad222
+- r192 48de95a8166b59d5513652355270b52b54cc417d0ac1e4ebe181b4603e3193e6
+- r193 15116ccc74f912a4f013d33bced265099c0bd3d0824c18863e37aa9b36baf47d
+- r194 6a396868fad62fa5f7ad53b15b441d1b111a18291ebf7074a6eca1ce16b89fbd
+- r195 9d78e672f67ca3a8a7843ad4ddde1f54435afa30f493f11a8a08dab4a95d2bf0
+- r196 d015eb836bbdc28edad62b9be80b2e1388434bb2d8d14b1508eedd5ba98394f8
 
 ## 已知边界
 - donor 根盘无 SceneBoard 可执行与 Launcher HAP，当前为自绘 OH_Drawing 桌面壳；foundation 28 SA 常驻。
-- RTC 硬件写入 EACCES，时间靠主机 HTTP 对时 + cust 持久化。
+- RTC 硬件写入 EACCES，时间靠 HTTP `/settime` 主机对时 + cust 持久化。
+- OH chroot 内 `/sys/class/kgsl`、`/sys/class/thermal`、`/sys/class/power_supply` 与 init 写的共享文件均不可见；传感器/电池改由 init 在 chroot 外代读，经继承 fd 9 共享内存下发。
+- OH 内 loopback TCP 不可用（connect/write 成功但收不到回包）；`/dev/video*` 0 节点；无 GNSS 节点；设备上无图片资产。
+
+## 下一步
+- 继续利用 fd 9 通道下发更多真实系统数据（如 CPU 频率/温度、网络状态）到桌面状态栏与应用页。
+- 回写归档状态并视条件推进 SceneBoard/Launcher 方向。
