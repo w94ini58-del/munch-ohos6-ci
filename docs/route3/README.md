@@ -1,4 +1,4 @@
-# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r202
+# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r203
 
 形态：自编 boot.img 裸 PID1 启动真实 OH 用户态，只复用 Android 下游 4.19.325 内核与 KGSL/ION/msm_drm 驱动；只 `fastboot boot` 免写盘，原厂 Android 17 的 `/boot` 未动。
 
@@ -38,18 +38,19 @@
 - r199：新增 R3I1 自研位图资产格式（magic+w+h+RGB888）与 3 张 240x240 资产（sea/sunset/forest）；load_r3pic 解码为 RGBA8888→OH_Drawing_BitmapCreateFromPixels→CanvasDrawBitmapRect 线性缩放。PHOTOS 页改为真实位图大预览 + 3x3 缩略图，目视 PASS。
 - r200：GALLERY 把 .r3i 计入图片资产并绘制 3x3 真实缩略图（3 IMAGE FILES / SCANNED 2717 FILES），目视 PASS。
 
-## r201–r202：SOC 热区 + 网络接口遥测（逐轮真机 PASS，均自动 /reboot）
+## r201–r203：SOC 热区 + 网络接口遥测 + FILES 子目录（逐轮真机 PASS，均自动 /reboot）
 - r201：fd9 payload 加入 `cputemp/netup/nettot/wlan/wlanmac`（init 在 chroot 外扫 `/sys/class/thermal/thermal_zone*/temp` 取最高温，扫 `/sys/class/net/*/operstate` 统计 up/total 并取 wlan0/wlan1 状态与 MAC）；BROWSER 页底部新增 `NETWORK KERNEL VIEW` 面板。实测 `cputemp 66–67℃`、`IFACES UP 1 OF 9`、`WLAN0 NA`、`MAC NA`。目视 PASS。
 - r202：WEATHER 页 GPU 卡片下新增 `SOC THERMAL MAX` 卡片（≥55℃ 变红 + `CPU 2.4G`）。实测 ADRENO 650 GPU TEMP 38.7℃ / CLK 150MHZ / BUSY 4%，SOC THERMAL MAX 67.4℃。目视 PASS。
+- r203：FILES 升级为真实目录浏览器：目录优先、DIR 蓝点、`../` UP 返回、路径标题与 `N DIR N FILES`；init 递归拷贝 `/munchlib`（新增 `PICS/` 子目录含 3 张 r3i）。uinput 自动 tap FILES→tap 第一行进入 PICS，实拍 `DATA/MUNCHLIB/PICS / 0 DIR 3 FILES / ../ UP / PIC-FOREST-SEA-SUNSET 168K`，目视 PASS。
 
 ## 关键源码（持久卷 /home/user/harmony-munch/build/route3）
-- `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道，r201 起代读 thermal/net。
+- `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道，r201 起代读 thermal/net，r203 起递归拷贝 munchlib。
 - `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/MAPS/VIDEO/STORE/GALLERY/CALC）。
-- `oh_touchtest.c`：uinput 虚拟触摸，当前巡演 `tap(150,1216,"open-weather")`。
+- `oh_touchtest.c`：uinput 虚拟触摸，当前巡演 tap(150,920,"open-files") → tap(540,810,"enter-pics-dir")。
 - `munch_drm_present.c`、`mk-route3-img.py`：KMS present 与 boot 镜像打包（kernel + bz2 initramfs，固定 201,326,592B）。
 - 着色器 `../gpu/vkcomp/comp.{vert,frag}`。
 
-## 镜像 sha256（r186–r202，均真机 PASS + 自动 reboot）
+## 镜像 sha256（r186–r203，均真机 PASS + 自动 reboot）
 - r186 c1df42153fe91e4d2f6429e87080cf141d8f78850714f663655a663281c14593
 - r187 c56f2bc561504c7c3fe16bc3652068af3e1d26b7a38eebe304bb129eb7d8713c
 - r188 c376694261e292c888f0eaef731debe6abf0dff44370f25a874746f3babb60d2
@@ -67,6 +68,7 @@
 - r200 bf57fd9de5e1c0a75b3828a0d5b85524a88ee88d4059bb9f9e0c7673656b5483
 - r201 8dc0ff8ef4386049d3dbe64c2bcaba751722e7651927c9a1af72b59051de41fc
 - r202 efa85d5c51d0cfff814b048f4a6624488d2972fe993cb39b8a99855676fe5c7e
+- r203 a0715ab13cea2a18dca750097d6ee915abc1e797654135fb353cd609d64d7c25
 
 ## 已知边界
 - donor 根盘无 SceneBoard 可执行与 Launcher HAP，当前为自绘 OH_Drawing 桌面壳；foundation 28 SA 常驻。
@@ -77,6 +79,6 @@
 - r201 实测 initramfs 内核视图 `/sys/class/net` 有 9 个接口、仅 1 个 up，无 wlan0/wlan1 条目（`WLAN0 NA` / `MAC NA`），Wi-Fi 需后续加载固件或网络栈。
 
 ## 下一步
-- FILES 子目录导航；标准 PNG/JPEG 解码或外部资产导入。
+- 标准 PNG/JPEG 解码或外部资产导入（FILES 子目录导航已于 r203 完成）。
 - 网络/Wi-Fi 真实链路（固件/网络栈）或转 6.6 内核线并行。
 - 写盘常驻 `/boot` 与回滚方案；视条件推进 SceneBoard/Launcher 方向。
