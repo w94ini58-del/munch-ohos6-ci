@@ -1,4 +1,4 @@
-# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r207
+# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r209
 
 形态：自编 boot.img 裸 PID1 启动真实 OH 用户态，只复用 Android 下游 4.19.325 内核与 KGSL/ION/msm_drm 驱动；只 `fastboot boot` 免写盘，原厂 Android 17 的 `/boot` 未动。
 
@@ -38,7 +38,7 @@
 - r199：新增 R3I1 自研位图资产格式（magic+w+h+RGB888）与 3 张 240x240 资产（sea/sunset/forest）；load_r3pic 解码为 RGBA8888→OH_Drawing_BitmapCreateFromPixels→CanvasDrawBitmapRect 线性缩放。PHOTOS 页改为真实位图大预览 + 3x3 缩略图，目视 PASS。
 - r200：GALLERY 把 .r3i 计入图片资产并绘制 3x3 真实缩略图（3 IMAGE FILES / SCANNED 2717 FILES），目视 PASS。
 
-## r201–r207：SOC 热区 + 网络遥测 + FILES 子目录 + PNG/JPEG 解码（逐轮真机 PASS，均自动 /reboot）
+## r201–r209：SOC 热区 + 网络遥测 + FILES 子目录 + PNG/JPEG 解码 + GALLERY 真实相册（逐轮真机 PASS，均自动 /reboot）
 - r201：fd9 payload 加入 `cputemp/netup/nettot/wlan/wlanmac`（init 在 chroot 外扫 `/sys/class/thermal/thermal_zone*/temp` 取最高温，扫 `/sys/class/net/*/operstate` 统计 up/total 并取 wlan0/wlan1 状态与 MAC）；BROWSER 页底部新增 `NETWORK KERNEL VIEW` 面板。实测 `cputemp 66–67℃`、`IFACES UP 1 OF 9`、`WLAN0 NA`、`MAC NA`。目视 PASS。
 - r202：WEATHER 页 GPU 卡片下新增 `SOC THERMAL MAX` 卡片（≥55℃ 变红 + `CPU 2.4G`）。实测 ADRENO 650 GPU TEMP 38.7℃ / CLK 150MHZ / BUSY 4%，SOC THERMAL MAX 67.4℃。目视 PASS。
 - r203：FILES 升级为真实目录浏览器：目录优先、DIR 蓝点、`../` UP 返回、路径标题与 `N DIR N FILES`；init 递归拷贝 `/munchlib`（新增 `PICS/` 子目录含 3 张 r3i）。uinput 自动 tap FILES→tap 第一行进入 PICS，实拍 `DATA/MUNCHLIB/PICS / 0 DIR 3 FILES / ../ UP / PIC-FOREST-SEA-SUNSET 168K`，目视 PASS。
@@ -46,15 +46,17 @@
 - r205：修正底部说明文字位置（y=2005/2060），r205_shot3.png 目视 PASS：SKY 大预览 + SKY/CITY/PEAK 真 PNG 缩略图 + 底注无重叠。
 - r206：接入 donor `libturbojpeg.z.so`（手写 ABI：tjInitDecompress / tjDecompressHeader3 / tjDecompress2 / tjDestroy），新增 3 张真 JPEG 资产 `PICS/jpg_{beach,neon,dawn}.jpg`（240x240 baseline），PHOTOS 改为 PNG+JPEG 混合 6 图循环；日志 `jpg loaded ... sub=2 cs=1 bytes=5348`、`jpgs ready 3/3`，uinput 点选第 4 格 `photo select 3`，实拍大预览 BEACH（JPEG）+ 混合缩略图正确；底部小字过糊。
 - r207：底部说明改为 4 号字 `PNG + JPEG DECODE 240X240` / `SRC /DATA/MUNCHLIB/PICS`，r207_shot3.png 目视 PASS：PHOTO 4 OF 9 BEACH 大图（JPEG）+ 3x3 PNG/JPEG 缩略图 + 清晰底注。
+- r208：GALLERY 从“只扫顶层两目录 + 固定 R3I 九宫格”升级为多目录真实相册：扫描 `/data/munchlib/PICS`、`/data/munchlib`、`/system/lib64`，按扩展名识别 PNG/JPEG/R3I 并真实加载缩略图（`gallery_load()` 分派 `load_r3i/load_png/load_jpg`），底部 `SEL i/9 文件名` + `TAP THUMB TO SELECT`，补上 `g_app==14` 点击分支（点选白框高亮）。首轮日志 `gallery scan dirs=3 files=2726 images=12 shown=9`——发现 munchlib 根目录有旧 r3i 副本导致重复且 PNG 被挤出 9 格。
+- r209：按显示名去重（PICS 优先，日志 `gallery skip dup /data/munchlib/pic_{forest,sea,sunset}.r3i`），`gallery scan dirs=3 files=2726 images=9 shown=9`，9 格正好 3 JPEG + 3 R3I + 3 PNG；去掉与文件名重叠的 kind 副标，文件名按类型着色居中。oh_touchtest 改 tap GALLERY(630,1548)→tap 右下格(855,1695)，日志 `gallery select 8 PNG-SKY.PNG`，r209_shot3.png 目视 PASS：`9 IMAGE FILES / SCANNED 2726 FILES IN 3 DIRS` + 9 张真实混合缩略图 + 右下角白框 `SEL 9/9 PNG-SKY.PNG` + `PNG + JPEG + R3I DECODED LIVE`。
 
 ## 关键源码（持久卷 /home/user/harmony-munch/build/route3）
 - `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道，r201 起代读 thermal/net，r203 起递归拷贝 munchlib。
-- `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/MAPS/VIDEO/STORE/GALLERY/CALC）；r204 起内置 PNG 解码器（`load_png()`），r206 起接入 `load_jpg()`（libturbojpeg）。
-- `oh_touchtest.c`：uinput 虚拟触摸，当前巡演 tap(390,624,"open-photos") → tap(190,1645,"select-jpeg-beach")。
+- `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/MAPS/VIDEO/STORE/GALLERY/CALC）；r204 起内置 PNG 解码器（`load_png()`），r206 起接入 `load_jpg()`（libturbojpeg），r208 起 GALLERY 多目录实扫 + 真实缩略图。
+- `oh_touchtest.c`：uinput 虚拟触摸，当前巡演 tap(630,1548,"open-gallery") → tap(855,1695,"select-gallery-sky")。
 - `munch_drm_present.c`、`mk-route3-img.py`：KMS present 与 boot 镜像打包（kernel + bz2 initramfs，固定 201,326,592B）。
 - 着色器 `../gpu/vkcomp/comp.{vert,frag}`。
 
-## 镜像 sha256（r186–r207，均真机 PASS + 自动 reboot）
+## 镜像 sha256（r186–r209，均真机 PASS + 自动 reboot）
 - r186 c1df42153fe91e4d2f6429e87080cf141d8f78850714f663655a663281c14593
 - r187 c56f2bc561504c7c3fe16bc3652068af3e1d26b7a38eebe304bb129eb7d8713c
 - r188 c376694261e292c888f0eaef731debe6abf0dff44370f25a874746f3babb60d2
@@ -77,16 +79,17 @@
 - r205 e28f0488463d23bbf3830adf672ab7364ceae84d9a9fb29635977d0fe68d7c0f
 - r206 05da8b415b882f86d4de63154a0ccdca99d8bded52e7829720a92dab4cb4917f
 - r207 b1ec47c783fb6a02e352233fa2591c4dd5acf52a8780a6e78cfc7276bfe80db1
+- r208 ad2ebd4944e5518fafefd66232705a13840cad187cf41ef2ff7dd932606dcf5d
+- r209 7e533af4a4def615c905b3d6fc4ab6a30952f73083923dca7aa65604b460d976
 
 ## 已知边界
 - donor 根盘无 SceneBoard 可执行与 Launcher HAP，当前为自绘 OH_Drawing 桌面壳；foundation 28 SA 常驻。
 - RTC 硬件写入 EACCES，时间靠 HTTP `/settime` 主机对时 + cust 持久化。
 - OH chroot 内 `/sys/class/kgsl`、`/sys/class/thermal`、`/sys/class/power_supply` 与 init 写的共享文件均不可见；传感器/电池/热区/网络状态改由 init 在 chroot 外代读，经继承 fd 9 共享内存下发。
 - OH 内 loopback TCP 不可用（connect/write 成功但收不到回包）；`/dev/video*` 0 节点；无 GNSS 节点。
-- r199 起自带 3 张 R3I1 自研位图资产（240x240 RGB888），由 OH_Drawing 位图接口解码缩放上屏；r204 起已接入标准 PNG 解码器（zlib inflate + 行滤波，8bit RGB/RGBA 非隔行），PNG 资产位于 `/data/munchlib/PICS/`；r206 起接入 donor `libturbojpeg.z.so` 解码 8bit baseline JPEG（输出 RGB→RGBA），PNG/JPEG 均已在 PHOTOS 页真机显示。
+- r199 起自带 3 张 R3I1 自研位图资产（240x240 RGB888），由 OH_Drawing 位图接口解码缩放上屏；r204 起已接入标准 PNG 解码器（zlib inflate + 行滤波，8bit RGB/RGBA 非隔行），PNG 资产位于 `/data/munchlib/PICS/`；r206 起接入 donor `libturbojpeg.z.so` 解码 8bit baseline JPEG（输出 RGB→RGBA），PNG/JPEG 均已在 PHOTOS 页真机显示；r208/r209 起 GALLERY 实扫三目录并按名去重，9 格同时显示 3 JPEG + 3 R3I + 3 PNG 实际文件缩略图并支持点选。
 - r201 实测 initramfs 内核视图 `/sys/class/net` 有 9 个接口、仅 1 个 up，无 wlan0/wlan1 条目（`WLAN0 NA` / `MAC NA`），Wi-Fi 需后续加载固件或网络栈。
 
 ## 下一步
-- 外部图片资产导入与多目录相册（PNG/JPEG/R3I 已全部打通）。
 - 网络/Wi-Fi 真实链路（固件/网络栈）或转 6.6 内核线并行。
 - 写盘常驻 `/boot` 与回滚方案；视条件推进 SceneBoard/Launcher 方向。
