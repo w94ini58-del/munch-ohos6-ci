@@ -1,4 +1,4 @@
-# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r196
+# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r200
 
 形态：自编 boot.img 裸 PID1 启动真实 OH 用户态，只复用 Android 下游 4.19.325 内核与 KGSL/ION/msm_drm 驱动；只 `fastboot boot` 免写盘，原厂 Android 17 的 `/boot` 未动。
 
@@ -32,14 +32,20 @@
 - r195：payload 扩展 `gpu_temp gpu_clk gpu_busy batt battst`，init 代读 `/sys/class/power_supply/battery/{capacity,status}`；**PHONE 显示 BATTERY 100% CHARGING（NODE INIT-SHM）+ 绿色电量条**。
 - r196：三个空壳页改为真实扫描页：GALLERY 扫描 `/system/lib64` + `/data/munchlib`（0 图片文件 / 共 2714 文件 / 9 格 EMPTY 占位）、VIDEO 扫描 `/dev/video*` 与 `/dev/dri` 节点数、MAPS 扫描 `/dev` gnss/gps/location 节点（无则离线网格 `NO GNSS NODE`）。**16 个磁贴全部为真实页面，通用空壳清零**。
 
+## r197–r200：状态栏真实系统遥测 + 真实位图资产（逐轮真机 PASS，均自动 /reboot）
+- r197：fd9 payload 加入 cpukhz/batmv（init 代读 cpu4 scaling_cur_freq、battery voltage_now），桌面状态栏改为真实电量条 + `2.4G 36C 100%`；截图发现左侧文字重叠。
+- r198：修复状态栏重叠（时间右对齐、电池条左移、信息合并为单条右对齐），r198_shot3.png 目视 PASS，56–61fps。
+- r199：新增 R3I1 自研位图资产格式（magic+w+h+RGB888）与 3 张 240x240 资产（sea/sunset/forest）；load_r3pic 解码为 RGBA8888→OH_Drawing_BitmapCreateFromPixels→CanvasDrawBitmapRect 线性缩放。PHOTOS 页改为真实位图大预览 + 3x3 缩略图，目视 PASS。
+- r200：GALLERY 把 .r3i 计入图片资产并绘制 3x3 真实缩略图（3 IMAGE FILES / SCANNED 2717 FILES），目视 PASS。
+
 ## 关键源码（持久卷 /home/user/harmony-munch/build/route3）
 - `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道。
-- `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/CALC/STORE/GALLERY/VIDEO/MAPS）。
+- `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/MAPS/VIDEO/STORE/GALLERY/CALC）。
 - `oh_touchtest.c`：uinput 虚拟触摸，当前巡演 `tap(630,1548,"open-gallery")`。
 - `munch_drm_present.c`、`mk-route3-img.py`：KMS present 与 boot 镜像打包（kernel + bz2 initramfs，固定 201,326,592B）。
 - 着色器 `../gpu/vkcomp/comp.{vert,frag}`。
 
-## 镜像 sha256（r186–r196，均真机 PASS + 自动 reboot）
+## 镜像 sha256（r186–r200，均真机 PASS + 自动 reboot）
 - r186 c1df42153fe91e4d2f6429e87080cf141d8f78850714f663655a663281c14593
 - r187 c56f2bc561504c7c3fe16bc3652068af3e1d26b7a38eebe304bb129eb7d8713c
 - r188 c376694261e292c888f0eaef731debe6abf0dff44370f25a874746f3babb60d2
@@ -51,13 +57,19 @@
 - r194 6a396868fad62fa5f7ad53b15b441d1b111a18291ebf7074a6eca1ce16b89fbd
 - r195 9d78e672f67ca3a8a7843ad4ddde1f54435afa30f493f11a8a08dab4a95d2bf0
 - r196 d015eb836bbdc28edad62b9be80b2e1388434bb2d8d14b1508eedd5ba98394f8
+- r197 7cf9b3ca639a4b635eda9c9cbebab80be21f841c90bab339fb492ec4721575a8
+- r198 1211d9807cc89e5e561d2ea5dd1c61196508f8cdf5b1d2f962b5f5f1ed77de23
+- r199 bb5727d71aef47ca4438f68897ffadc1c15ae8390bb2f1d878eff7878e5c60cb
+- r200 bf57fd9de5e1c0a75b3828a0d5b85524a88ee88d4059bb9f9e0c7673656b5483
 
 ## 已知边界
 - donor 根盘无 SceneBoard 可执行与 Launcher HAP，当前为自绘 OH_Drawing 桌面壳；foundation 28 SA 常驻。
 - RTC 硬件写入 EACCES，时间靠 HTTP `/settime` 主机对时 + cust 持久化。
 - OH chroot 内 `/sys/class/kgsl`、`/sys/class/thermal`、`/sys/class/power_supply` 与 init 写的共享文件均不可见；传感器/电池改由 init 在 chroot 外代读，经继承 fd 9 共享内存下发。
-- OH 内 loopback TCP 不可用（connect/write 成功但收不到回包）；`/dev/video*` 0 节点；无 GNSS 节点；设备上无图片资产。
+- OH 内 loopback TCP 不可用（connect/write 成功但收不到回包）；`/dev/video*` 0 节点；无 GNSS 节点。
+- r199 起自带 3 张 R3I1 自研位图资产（240x240 RGB888），由 OH_Drawing 位图接口解码缩放上屏；标准 PNG/JPEG 解码器尚未接入。
 
 ## 下一步
-- 继续利用 fd 9 通道下发更多真实系统数据（如 CPU 频率/温度、网络状态）到桌面状态栏与应用页。
+- 继续利用 fd 9 通道下发更多真实系统数据（网络/WiFi 状态、存储等）到应用页。
+- 支持标准 PNG/JPEG 解码（或外部资产导入）并扩展 FILES 进入子目录。
 - 回写归档状态并视条件推进 SceneBoard/Launcher 方向。
