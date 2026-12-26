@@ -1,4 +1,4 @@
-# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r229
+# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r231
 
 形态：自编 boot.img 裸 PID1 启动真实 OH 用户态，只复用 Android 下游 4.19.325 内核与 KGSL/ION/msm_drm 驱动；只 `fastboot boot` 免写盘，原厂 Android 17 的 `/boot` 未动。
 
@@ -12,7 +12,7 @@
 - r158–r159：CALC 改 4x4 键盘（12.5+3=15.5），界面清洁版。
 - r160–r161：SETTINGS 真实背光滑条 `/sys/class/panel0-backlight/brightness`（64..2047，RAW 1804 / 87%）。
 - r162–r163：MUSIC 播放进度页（NIGHT WALK）。
-- r164：PHOTOS 9 缩略图 + 大预览 + 白框选中。
+- r164：PHOTOS 9 缩略图 + 大预览。
 - r165：FILES 真实读取 `/data/munchlib` 目录列表（8 行真实文件、白框选中）。
 - r166：CALENDAR 真实月历（2027 JANUARY、31 天、TODAY 25、PREV/NEXT 翻月）。
 - r167–r170：PHONE 真实 `/proc`（RAM 819/7595MB、UPTIME、LOAD、8 核、KERNEL 4.19.325-cip131-st15-perf+、ARCH aarch64）。
@@ -70,6 +70,15 @@
 - Windows 会话内 PowerShell 执行工具未加载，改用 PowerShell ISE（WPF/UIA 可绑定）；在 ISE 控制台执行 `auto-boot-r229.ps1`：下载镜像 → SHA256 校验 → 探测 `adb device`（21181a0d）→ `adb reboot bootloader` → `fastboot boot boot-route3-r229.img`（`Sending 'boot.img' (196608 KB) OKAY 6.356s`、`Booting OKAY 0.218s`、exit=0，不写 `/boot`）。
 - `watch-r229.ps1` 待 `192.168.42.1:8080` 上线后拉取 `/info`、`/log`，过滤 wifi 行存 `r229_info.txt`、`r229_log.txt`、`r229_wifi_log.txt`；`/shot` 存 `r229_shot.png` 并转 `r229_shot.jpg`。
 
+## r230–r231：真实外网内容进入 OH UI（真机 PASS）
+- r230：`route3-init.c` 在 `wifi-up done` 后 fork busybox `wget -q -T 12 -O /tmp/net_example.html http://example.com/`，轮询 `/tmp/net_fetch.rc`；成功后 `net_strip_html`（跳过 style/script/标签、折叠空白、大写、36 列硬换行）把纯文本经 fd9 offset 1024 下发；日志 `[net] fetch rc=0 raw_bytes=577 stripped=174 ...`；fd9 主行追加 `wip= wgw= wdns= fhttp= fbytes= fdone=`。`munch_oh_gpu_ui.c` 的 BROWSER 页展示外网文本，底部 `NETWORK WIFI LIVE` 面板显示 IP/GW/DNS/HTTP OK/WLAN0+MAC。
+- r231：UI 抽出 `load_internet_body()`；当 `fdone && fhttp==0`（外网抓取完成）时自动 `g_app=7` 打开 BROWSER 页，并在 `read_thermal()` 每 1.5s 从 fd9 刷新正文，便于无人值守 `/shot` 留证。
+- 真机链式自动化（Windows 常驻 autopilot2，仅 `fastboot boot` 免写盘）：
+  - r230：09:42:49 写 next.txt → 09:42:53 OH `/reboot?bootloader=1`（resp BYE，实际落 Android）→ adb 分支兜底 `adb reboot bootloader` → 09:43:52 下载 SHA256 匹配 → 09:43:59 `fastboot boot exit=0` → 09:46:08 OH online → 09:47:00 harvest `version=r230`。日志本机 DHCP `192.168.31.83`、`HTTP_OK url=http://example.com/ bytes=577`、`[net] fetch rc=0 raw_bytes=577 stripped=174`。本轮 OH 持续在线 >10 分钟。
+  - r231：09:56:26 写 next.txt → 09:56:30 OH 请求 bootloader → 09:56:59 adb → 09:57:20 校验匹配 → 09:57:27 `fastboot boot exit=0` → 09:59:36 OH online → 10:00:28 harvest `version=r231`；日志 `==== R231 结果：主链全 PASS ====`、`[net] fetch rc=0 ...`。
+- r231 自动 `/shot` 目视验证：BROWSER 页标题 `INTERNET 1799 BYTES`，正文显示 `EXAMPLE DOMAIN THIS DOMAIN IS FOR USE IN DOCUMENTATION EXAMPLES WITHOUT NEEDING PERMISSION. ...`，底部 `NETWORK WIFI LIVE / IP 192.168.3 / GW 192.168.31.254 DNS 192.168.31.254 / HTTP OK 174 BYTES / WLAN0 UP MAC 6C:68:EE:F8:5E:60`；即真实 WiFi 外网 HTTP 内容已在独立 OH 用户态经 Turnip-KGSL GPU 合成上屏。
+- 待修小问题：BROWSER 面板 IP 显示为 `192.168.3`（被截断/解析交错）；UI 截图时钟 `07:56` 比实际北京时间 10:00 慢约 2 小时，待核 RTC 与时区。
+
 ## 关键源码（持久卷 /home/user/harmony-munch/build/route3）
 - `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道，r201 起代读 thermal/net，r203 起递归拷贝 munchlib；r222 起内含 WLFW 第二客户端 / QRTR 转发，r226 起 `wifi_log_pump()`，r228/r229 版本标签 R229。
 - `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/MAPS/VIDEO/STORE/GALLERY/CALC）；r204 起内置 PNG 解码器（`load_png()`），r206 起接入 `load_jpg()`（libturbojpeg），r208 起 GALLERY 多目录实扫 + 真实缩略图，r210 起大图预览。
@@ -104,7 +113,7 @@
 - r208 ad2ebd4944e5518fafefd66232705a13840cad187cf41ef2ff7dd932606dcf5d
 - r209 7e533af4a4def615c905b3d6fc4ab6a30952f73083923dca7aa65604b460d976
 
-## 镜像 sha256（r210–r229）
+## 镜像 sha256（r210–r231）
 - r210 d22c3cea49e18c4f60debb5f3d47e82103e930faff8140c945543407ab72e4d6
 - r211 cf1987d047ead36e0428abe93f3513ad5ff34c602af2dc4661e5cfd3d523ef59
 - r222 c111fb775b665740cd615da01c0774c706d3afa6add4faf0ee847162892807f6
@@ -115,6 +124,8 @@
 - r227 5d7fb4119fcd45f3dafab891ec981f4ed5a7fc0adb83e8f6d49e7ea6d26a998f
 - r228 d4806538bd6dabd42f124263a62c757cccbee9fa6b30603eeb80856d662f8598
 - r229 87790a02c9bbaf26442643e1678921a5eb33bcdf9e76d17d70fc9b3fa347584b（CDN https://aka.doubaocdn.com/s/YhG12doQdg）
+- r230 f31774196bff0c77393cc587f2bbd4088d06d3ea2758499cc474d1087ee00382（CDN https://aka.doubaocdn.com/s/nN1UOtDuR0）
+- r231 a49bd1d2ec416d0aadd16e5c0d098c6defa40f20adcc4102936f67d35ecb6b23（CDN https://aka.doubaocdn.com/s/0VWplP6Xl8）
 
 ## 已知边界
 - donor 根盘无 SceneBoard 可执行与 Launcher HAP，当前为自绘 OH_Drawing 桌面壳；foundation 28 SA 常驻。
@@ -125,5 +136,5 @@
 - r212–r229：`wlan0` 真机已通（qcacld/qca6390 固件 + WLFW + wpa_supplicant + udhcpc），`wlan_mac.bin` 用本地管理 MAC；r229 真机已关联 `HiWiFi-5G`（5GHz WPA2-PSK）并通过 DHCP/DNS/外网 HTTP。WiFi PSK 仅存 initramfs `/etc/wpa_supplicant.conf`，不入库；引导仍为 `fastboot boot` 免写盘。
 
 ## 下一步
-- 把真实网络接入 UI（BROWSER/WEATHER 读取外网数据、状态栏 wlan0 已 up 显示）；HTTPS/时间同步（NTP）评估。
+- r232：修 BROWSER 面板 IP 截断（解析 DHCP_IP 行不要被 `[sys]` 交错日志污染）与 UI 时钟偏移（RTC 对时/时区核对）；继续扩展真实外网数据的应用页（天气/时间同步 NTP、HTTPS 评估）。
 - 写盘常驻 `/boot` 与回滚方案；视条件推进 SceneBoard/Launcher 方向或转 6.6 内核线并行。
