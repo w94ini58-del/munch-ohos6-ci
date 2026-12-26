@@ -1,4 +1,4 @@
-# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r209
+# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r229
 
 形态：自编 boot.img 裸 PID1 启动真实 OH 用户态，只复用 Android 下游 4.19.325 内核与 KGSL/ION/msm_drm 驱动；只 `fastboot boot` 免写盘，原厂 Android 17 的 `/boot` 未动。
 
@@ -49,11 +49,33 @@
 - r208：GALLERY 从“只扫顶层两目录 + 固定 R3I 九宫格”升级为多目录真实相册：扫描 `/data/munchlib/PICS`、`/data/munchlib`、`/system/lib64`，按扩展名识别 PNG/JPEG/R3I 并真实加载缩略图（`gallery_load()` 分派 `load_r3i/load_png/load_jpg`），底部 `SEL i/9 文件名` + `TAP THUMB TO SELECT`，补上 `g_app==14` 点击分支（点选白框高亮）。首轮日志 `gallery scan dirs=3 files=2726 images=12 shown=9`——发现 munchlib 根目录有旧 r3i 副本导致重复且 PNG 被挤出 9 格。
 - r209：按显示名去重（PICS 优先，日志 `gallery skip dup /data/munchlib/pic_{forest,sea,sunset}.r3i`），`gallery scan dirs=3 files=2726 images=9 shown=9`，9 格正好 3 JPEG + 3 R3I + 3 PNG；去掉与文件名重叠的 kind 副标，文件名按类型着色居中。oh_touchtest 改 tap GALLERY(630,1548)→tap 右下格(855,1695)，日志 `gallery select 8 PNG-SKY.PNG`，r209_shot3.png 目视 PASS：`9 IMAGE FILES / SCANNED 2726 FILES IN 3 DIRS` + 9 张真实混合缩略图 + 右下角白框 `SEL 9/9 PNG-SKY.PNG` + `PNG + JPEG + R3I DECODED LIVE`。
 
+## r210–r229：WiFi 6 全链路打通（真机 PASS）
+- r210–r211：GALLERY 新增全屏大图预览态（点缩略图 `gallery open preview`，740x740 真实解码大图 + 文件/格式/尺寸/字节数元数据 + `PHOTO i OF 9  TAP TO CLOSE`）；r210 的 `%DX%d` 格式串错误只显示 `PNG`，r211 修正为 `PNG 240X240  2409 BYTES` 并通过。
+- r212–r222：WiFi 固件/控制链路：37 个 qca6390 固件嵌入 initramfs（`/lib/firmware/qca6390/`）；QRTR 名字服务 + QMI WLFW 握手；r222 在 PID1 内实现极简第二 WLFW 客户端（AF_QIPCRTR），固件完成 memory request → BDF/M3 → `FW_INIT_DONE` → `FW_READY(4)`。
+- r223：预置厂商 `WCNSS_qcom_cfg.ini` → qcacld 走通 WMI service ready、DP/RX rings、GREEN_AP、pdev attach；随后阻塞在缺 `wlan/qca_cld/wlan_mac.bin`（request_firmware sysfs fallback）。
+- r224–r225：按 qcacld `hdd_update_mac_config()` 文本格式生成 `wlan_mac.bin`（4 个本地管理单播 MAC + `END`，放三个候选目录）；r225 真机 `using MAC address from wlan_mac.bin`，`wlan0` 在 tick 39 创建（MAC 6c:68:ee:f8:5e:60）。
+- r226：新增静态 aarch64 `wifictl` 控制工具（连接 `/var/run/wpa_supplicant/wlan0`，SCAN/SCAN_RESULTS/STATUS）；重写 `wifi-up.sh`：无条件 `ifconfig wlan0 up`、起 wpa_supplicant、扫描输出写 `/tmp/wifi.log` 并由 PID1 `wifi_log_pump()` 泵入 HTTP `/log`。真机扫描 17 个 BSS，目标 `HiWiFi-5G`=`3c:cd:57:f3:04:29` 5220MHz/-45dBm/WPA2-PSK-CCMP。
+- r227–r228：写入 WiFi 凭据（仅存 initramfs `/etc/wpa_supplicant.conf`，不入文档/仓库）；r227 静态审查发现 udhcpc 会常驻阻塞日志 → r228 改一次性 `udhcpc -q -n -t 8 -T 3`，`udhcpc.script` 支持多 DNS 逐行 nameserver、清旧 default 路由、记录 bound 环境变量；新增 40s 关联等待、STATUS/wpa tail、最终 ifconfig/route/resolv 与双 HTTP 探测。
+- r229：去掉了最小 rootfs 缺失 `sed` 的硬依赖（纯 shell 解析 `ip -4 -o addr show wlan0` 的 `inet` 地址 + `for token in $(ifconfig ...)` 兼容 `addr:x`，并补 `rd/bin/sed -> busybox` 软链）。
+
+### r229 真机验证结果（全链路 PASS）
+- `wlan0 detected at tick 55 -> fork /etc/wifi-up.sh`，`after-up: wlan0 ... UP BROADCAST RUNNING MULTICAST`，HWaddr 6C:68:EE:F8:5E:60。
+- wpa_supplicant 初始化成功（regdomain CN），`ctrl_socket exists=yes`，扫描后 `ASSOC_CONNECTED`：`bssid=3c:cd:57:f3:04:29 freq=5220 ssid=HiWiFi-5G ... pairwise_cipher=CCMP key_mgmt=WPA2-PSK wpa_state=COMPLETED`，`WPA: Key negotiation completed [PTK=CCMP GTK=CCMP]` / `CTRL-EVENT-CONNECTED`。
+- 一次性 udhcpc：内核日志 `DHCP-D/DHCP-O/DHCP-R/DHCP-A` 四包握手，`lease of 192.168.31.83 obtained from 192.168.31.254, lease time 43200`，`udhcpc exit=0`；`ifconfig wlan0` 显示 `inet addr:192.168.31.83 Mask:255.255.255.0`，另获全局 IPv6 地址。
+- 路由：`0.0.0.0 via 192.168.31.254 dev wlan0`、`192.168.31.0/24 dev wlan0`、`192.168.42.0/24 dev usb0`；resolv.conf：`nameserver 192.168.31.254`。
+- 外网 HTTP：`HTTP_OK url=http://example.com/ bytes=577`，`HTTP_OK url=http://connect.rom.miui.com/generate_204 bytes=0`，`wifi-up done`。
+- 同期 OH HTTP `192.168.42.1:8080/info` 返回 `ROUTE3 OPENHARMONY PID1 ONLINE / TICK 197 SERVED 27`；`/shot` 抓得 270x600 PPM 正常 UI 帧（GALLERY RUNNING）。
+
+### r229 自动化引导与抓日志
+- Windows 会话内 PowerShell 执行工具未加载，改用 PowerShell ISE（WPF/UIA 可绑定）；在 ISE 控制台执行 `auto-boot-r229.ps1`：下载镜像 → SHA256 校验 → 探测 `adb device`（21181a0d）→ `adb reboot bootloader` → `fastboot boot boot-route3-r229.img`（`Sending 'boot.img' (196608 KB) OKAY 6.356s`、`Booting OKAY 0.218s`、exit=0，不写 `/boot`）。
+- `watch-r229.ps1` 待 `192.168.42.1:8080` 上线后拉取 `/info`、`/log`，过滤 wifi 行存 `r229_info.txt`、`r229_log.txt`、`r229_wifi_log.txt`；`/shot` 存 `r229_shot.png` 并转 `r229_shot.jpg`。
+
 ## 关键源码（持久卷 /home/user/harmony-munch/build/route3）
-- `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道，r201 起代读 thermal/net，r203 起递归拷贝 munchlib。
-- `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/MAPS/VIDEO/STORE/GALLERY/CALC）；r204 起内置 PNG 解码器（`load_png()`），r206 起接入 `load_jpg()`（libturbojpeg），r208 起 GALLERY 多目录实扫 + 真实缩略图。
+- `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道，r201 起代读 thermal/net，r203 起递归拷贝 munchlib；r222 起内含 WLFW 第二客户端 / QRTR 转发，r226 起 `wifi_log_pump()`，r228/r229 版本标签 R229。
+- `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/MAPS/VIDEO/STORE/GALLERY/CALC）；r204 起内置 PNG 解码器（`load_png()`），r206 起接入 `load_jpg()`（libturbojpeg），r208 起 GALLERY 多目录实扫 + 真实缩略图，r210 起大图预览。
 - `oh_touchtest.c`：uinput 虚拟触摸，当前巡演 tap(630,1548,"open-gallery") → tap(855,1695,"select-gallery-sky")。
-- `munch_drm_present.c`、`mk-route3-img.py`：KMS present 与 boot 镜像打包（kernel + bz2 initramfs，固定 201,326,592B）。
+- `rd/bin/wifictl` + `wifictl.c`：静态 aarch64 wpa_supplicant 控制工具；`rd/etc/wifi-up.sh`、`rd/etc/udhcpc.script`、`rd/etc/wpa_supplicant.conf`（含 PSK，不入库）；`rd/lib/firmware/qca6390/`（37 个固件）、`rd/lib/firmware/wlan/qca_cld/{WCNSS_qcom_cfg.ini,wlan_mac.bin}`。
+- `munch_drm_present.c`、`mk-route3-img.py`：KMS present 与 boot 镜像打包（kernel + LZMA-alone initramfs，固定 201,326,592B）。
 - 着色器 `../gpu/vkcomp/comp.{vert,frag}`。
 
 ## 镜像 sha256（r186–r209，均真机 PASS + 自动 reboot）
@@ -82,14 +104,26 @@
 - r208 ad2ebd4944e5518fafefd66232705a13840cad187cf41ef2ff7dd932606dcf5d
 - r209 7e533af4a4def615c905b3d6fc4ab6a30952f73083923dca7aa65604b460d976
 
+## 镜像 sha256（r210–r229）
+- r210 d22c3cea49e18c4f60debb5f3d47e82103e930faff8140c945543407ab72e4d6
+- r211 cf1987d047ead36e0428abe93f3513ad5ff34c602af2dc4661e5cfd3d523ef59
+- r222 c111fb775b665740cd615da01c0774c706d3afa6add4faf0ee847162892807f6
+- r223 cb1e7bfdcc574c6b1737c31f0edb31d61b8a5a5d49cca9243dcfdcd984c9612a
+- r224 4d4f55875e12f01b470e2e6055f575f22078941b7682dfee27df2f408cb695bc
+- r225 ab5812b03ded2bd58e5793e0a973bb6ae508c90198a531e7e29ec81cd87a0b63
+- r226 c736749e3b4b396e163b785a74af818cdd442f390f1e0b766fcbe69337613cbc
+- r227 5d7fb4119fcd45f3dafab891ec981f4ed5a7fc0adb83e8f6d49e7ea6d26a998f
+- r228 d4806538bd6dabd42f124263a62c757cccbee9fa6b30603eeb80856d662f8598
+- r229 87790a02c9bbaf26442643e1678921a5eb33bcdf9e76d17d70fc9b3fa347584b（CDN https://aka.doubaocdn.com/s/YhG12doQdg）
+
 ## 已知边界
 - donor 根盘无 SceneBoard 可执行与 Launcher HAP，当前为自绘 OH_Drawing 桌面壳；foundation 28 SA 常驻。
 - RTC 硬件写入 EACCES，时间靠 HTTP `/settime` 主机对时 + cust 持久化。
 - OH chroot 内 `/sys/class/kgsl`、`/sys/class/thermal`、`/sys/class/power_supply` 与 init 写的共享文件均不可见；传感器/电池/热区/网络状态改由 init 在 chroot 外代读，经继承 fd 9 共享内存下发。
 - OH 内 loopback TCP 不可用（connect/write 成功但收不到回包）；`/dev/video*` 0 节点；无 GNSS 节点。
-- r199 起自带 3 张 R3I1 自研位图资产（240x240 RGB888），由 OH_Drawing 位图接口解码缩放上屏；r204 起已接入标准 PNG 解码器（zlib inflate + 行滤波，8bit RGB/RGBA 非隔行），PNG 资产位于 `/data/munchlib/PICS/`；r206 起接入 donor `libturbojpeg.z.so` 解码 8bit baseline JPEG（输出 RGB→RGBA），PNG/JPEG 均已在 PHOTOS 页真机显示；r208/r209 起 GALLERY 实扫三目录并按名去重，9 格同时显示 3 JPEG + 3 R3I + 3 PNG 实际文件缩略图并支持点选。
-- r201 实测 initramfs 内核视图 `/sys/class/net` 有 9 个接口、仅 1 个 up，无 wlan0/wlan1 条目（`WLAN0 NA` / `MAC NA`），Wi-Fi 需后续加载固件或网络栈。
+- r199 起自带 3 张 R3I1 自研位图资产（240x240 RGB888），由 OH_Drawing 位图接口解码缩放上屏；r204 起已接入标准 PNG 解码器（zlib inflate + 行滤波，8bit RGB/RGBA 非隔行），PNG 资产位于 `/data/munchlib/PICS/`；r206 起接入 donor `libturbojpeg.z.so` 解码 8bit baseline JPEG（输出 RGB→RGBA），PNG/JPEG 均已在 PHOTOS 页真机显示；r208/r209 起 GALLERY 实扫三目录并按名去重，9 格同时显示 3 JPEG + 3 R3I + 3 PNG 实际文件缩略图并支持点选；r210 起支持全屏大图预览。
+- r212–r229：`wlan0` 真机已通（qcacld/qca6390 固件 + WLFW + wpa_supplicant + udhcpc），`wlan_mac.bin` 用本地管理 MAC；r229 真机已关联 `HiWiFi-5G`（5GHz WPA2-PSK）并通过 DHCP/DNS/外网 HTTP。WiFi PSK 仅存 initramfs `/etc/wpa_supplicant.conf`，不入库；引导仍为 `fastboot boot` 免写盘。
 
 ## 下一步
-- 网络/Wi-Fi 真实链路（固件/网络栈）或转 6.6 内核线并行。
-- 写盘常驻 `/boot` 与回滚方案；视条件推进 SceneBoard/Launcher 方向。
+- 把真实网络接入 UI（BROWSER/WEATHER 读取外网数据、状态栏 wlan0 已 up 显示）；HTTPS/时间同步（NTP）评估。
+- 写盘常驻 `/boot` 与回滚方案；视条件推进 SceneBoard/Launcher 方向或转 6.6 内核线并行。
