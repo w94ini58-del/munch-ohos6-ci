@@ -1,4 +1,4 @@
-# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r233
+# Route 3 独立 OpenHarmony（K40S/munch）进展 r144–r238
 
 形态：自编 boot.img 裸 PID1 启动真实 OH 用户态，只复用 Android 下游 4.19.325 内核与 KGSL/ION/msm_drm 驱动；只 `fastboot boot` 免写盘，原厂 Android 17 的 `/boot` 未动。
 
@@ -84,8 +84,17 @@
 - r233：新增 `http_time_sync()` —— 外网抓取成功后原生 socket + `getaddrinfo("example.com")` 发 `GET / HTTP/1.0`，解析响应头 `Date:`（RFC1123 + `timegm`）→ `clock_settime(CLOCK_REALTIME)` 并 `write_persisted_time()` 落 cust；根因是 PMIC RTC 读出 1970-01-27，开机只能用上一轮旧持久化 epoch（慢约 2 小时）且主机 8090 校时不在线。
 - 真机：r232 10:38:34 `fastboot boot exit=0` → 10:40:42 OH online → 10:41:33 harvest `version=r232`，截图确认 `IP 192.168.31.83` / `INTERNET 174 BYTES`；r233 10:47:00 `fastboot boot exit=0` → 10:49:08 OH online → 10:50:00 harvest `version=r233`，日志 `[net] NTP-over-HTTP time sync epoch=1798253373 UTC8=2026-12-26 10:49:33`，截图时钟 `10:49`、日期 `2026-12-26`，与北京时间一致；两轮均 `主链全 PASS`。
 
+## r234–r238：成都实时天气上 WEATHER 页 + 状态栏修复（r235/r237/r238 真机 PASS）
+- r234：`route3-init.c` 新增最小 JSON 解析（`json_num_after` / `parse_openmeteo_weather`），同一次外网抓取中请求 Open-Meteo 成都当前天气（temperature_2m / relative_humidity_2m / apparent_temperature / weather_code / wind_speed_10m），结果以 `wtemp= whum= wapp= wwind= wcode=` 追加进 fd9 共享头；UI WEATHER 页新增 `CHENGDU LIVE WEATHER` 卡片（温度、天气短语、体感/湿度、风速/WMO 码），自动开页改为天气就绪优先打开 WEATHER（否则回退 BROWSER）。r234 真机主链 PASS 但无天气数据：根因 `echo $? > /tmp/net_fetch.rc` 写在 example.com 之后、天气 wget 之前，父进程看到 rc 即读尚未写完的 `net_weather.json` 的竞态。
+- r235：shell 抓取顺序改为「先天气 HTTP → 再 example.com → 最后写 rc」，并给解析加打开失败诊断。真机 11:07:56 `fastboot boot exit=0` → 11:10:05 OH online → 11:10:57 harvest `version=r235`，日志 `[net] weather temp=6.0C app=1.7C hum=43% wind=9.9km/h code=1 (raw=537B)`、`[net] NTP-over-HTTP time sync epoch=1798254632 UTC8=2026-12-26 11:10:32`，`主链全 PASS`。自动截图确认 WEATHER 页显示 `CHENGDU LIVE WEATHER / 6.0 C / MAINLY CLEAR / FEELS 1.7 C HUMIDITY 43% / WIND 9.9 KM/H WMO CODE 1`、时钟 `11:10 2026-12-26`。
+
+## r236–r238：天气扩展字段 + 状态栏紧凑重排（r238 真机 PASS）
+- r236（主链 PASS，暴露两问题）：Open-Meteo URL 加入 `precipitation` 与 `daily=temperature_2m_max,temperature_2m_min&forecast_days=1`，解析 `g_w_prec10/g_w_max10/g_w_min10` 并追加 fd9 头 `wprec= wmax= wmin=`；WEATHER 卡片新增 `RAIN 0.0MM HI 9.5 LO 0.8 C`；状态栏尝试加 `NET OK 7.9C` 摘要。真机日志 `prec=0.0mm max=-99.9C min=-99.9C`：`json_num_after()` 未跳过 `[`，无法解析数组首元素；截图确认卡片可读，但天气页顶栏不是桌面状态栏。
+- r237（修复 daily + 自动回桌面验证状态栏）：`json_num_after()` 跳过 `[` 后日志 `[net] weather temp=7.9C ... prec=0.0mm max=9.5C min=0.8C (raw=752B)`；自动开 WEATHER 后记录 `wx_open_ms`，12 秒后 `g_app=-1` 自动回桌面供 harvest 截图验证状态栏。真机主链 PASS，截图确回到桌面，但状态栏重叠：`OH ROUTE3` 过长，`NET OK 7.9C` x=300 与其重叠并被右侧 `2.4G 45C 76%` 挤压，绿色圆点 x=950 压住时钟。
+- r238（状态栏紧凑布局）：左侧标签缩为 `OH R3`（font 5，x=48），中部摘要改短 `NET 7.9C`（font 4，x=215，单空格，绿色表示 online），删除 x=950 圆点。真机：12:36:56 `fastboot boot exit=0` → 12:39:11 OH online → 12:40:03 harvest `version=r238`，`[net] weather temp=8.2C app=3.9C hum=37% wind=9.4km/h code=1 prec=0.0mm max=9.5C min=0.8C (raw=753B)`；自动截图 `C:\Users\Admin\k40s\r95\r238_shot.jpg` 目视 PASS：状态栏 `OH R3 NET 8.2C | 2.4G 45C 75% 电池 12:40` 无重叠，桌面大时钟 `12:40 / 2026-12-26`、应用网格与 Dock 正常。
+
 ## 关键源码（持久卷 /home/user/harmony-munch/build/route3）
-- `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道，r201 起代读 thermal/net，r203 起递归拷贝 munchlib；r222 起内含 WLFW 第二客户端 / QRTR 转发，r226 起 `wifi_log_pump()`，r232/r233 版本标签 R233。
+- `route3-init.c`：PID1，挂载/SA 拉起/OH 进程拉起/HTTP 控制口（`/log /raw /shot /gpu /settime /reboot /info /diag`）；r191 起 `shm_ensure()` + `pwrite` 共享内存传感器通道，r201 起代读 thermal/net，r203 起递归拷贝 munchlib；r222 起内含 WLFW 第二客户端 / QRTR 转发，r226 起 `wifi_log_pump()`，r232/r233 版本标签 R233，r236/r237 扩展 Open-Meteo 字段并修 daily 解析（跳过 `[`），r238 状态栏紧凑布局。
 - `munch_oh_gpu_ui.c`：OH_Drawing 界面 + Turnip-KGSL 合成 + 触摸状态机 + 16 个应用页（CLOCK/PHOTOS/MUSIC/SETTINGS/FILES/CAMERA/PHONE/BROWSER/WEATHER/CALENDAR/NOTES/MAPS/VIDEO/STORE/GALLERY/CALC）；r204 起内置 PNG 解码器（`load_png()`），r206 起接入 `load_jpg()`（libturbojpeg），r208 起 GALLERY 多目录实扫 + 真实缩略图，r210 起大图预览。
 - `oh_touchtest.c`：uinput 虚拟触摸，当前巡演 tap(630,1548,"open-gallery") → tap(855,1695,"select-gallery-sky")。
 - `rd/bin/wifictl` + `wifictl.c`：静态 aarch64 wpa_supplicant 控制工具；`rd/etc/wifi-up.sh`、`rd/etc/udhcpc.script`、`rd/etc/wpa_supplicant.conf`（含 PSK，不入库）；`rd/lib/firmware/qca6390/`（37 个固件）、`rd/lib/firmware/wlan/qca_cld/{WCNSS_qcom_cfg.ini,wlan_mac.bin}`。
@@ -118,7 +127,7 @@
 - r208 ad2ebd4944e5518fafefd66232705a13840cad187cf41ef2ff7dd932606dcf5d
 - r209 7e533af4a4def615c905b3d6fc4ab6a30952f73083923dca7aa65604b460d976
 
-## 镜像 sha256（r210–r233）
+## 镜像 sha256（r210–r238）
 - r210 d22c3cea49e18c4f60debb5f3d47e82103e930faff8140c945543407ab72e4d6
 - r211 cf1987d047ead36e0428abe93f3513ad5ff34c602af2dc4661e5cfd3d523ef59
 - r222 c111fb775b665740cd615da01c0774c706d3afa6add4faf0ee847162892807f6
@@ -133,6 +142,11 @@
 - r231 a49bd1d2ec416d0aadd16e5c0d098c6defa40f20adcc4102936f67d35ecb6b23（CDN https://aka.doubaocdn.com/s/0VWplP6Xl8）
 - r232 e387180f7259ec43549928b0824d411c0ac60c7566e1e4891682d046f6bfba8a（CDN https://aka.doubaocdn.com/s/ZoVM32msxz）
 - r233 40270df2a5c63879c76859f01293cd09826f37be4978aacb63ebe919d9cfc803（CDN https://aka.doubaocdn.com/s/VT96qY1nBu）
+- r234 (主链 PASS，天气竞态失败，未列入 PASS 版本，sha256=89b0e39f6f3367970f9f421b50f9f44771c3425f3f22446231f9f6b086411cc5)
+- r235 4c332faa700d09e6d86edec9e7a83e5e1f044d238eba37a667f537491fd4d478（CDN https://aka.doubaocdn.com/s/V0pp2RLK8a）
+- r236 eaef762cdca40c50a98d8a70f68b2f442c544844d8955f19599f401b5fc07dec（CDN https://aka.doubaocdn.com/s/u59gzskbzd；daily 解析 bug，未列入 PASS）
+- r237 438956bba130a1c6b89c14a8355648c4b19f1b03655dcd687a4311a6958b226e（CDN https://aka.doubaocdn.com/s/SckO5mEw8L）
+- r238 4734a4a28320ad6d799af2d9a9efaf904cb08640b59f9a3f578b8fcbe61e0b89（CDN https://aka.doubaocdn.com/s/jg7AEZVUyE）
 
 ## 已知边界
 - donor 根盘无 SceneBoard 可执行与 Launcher HAP，当前为自绘 OH_Drawing 桌面壳；foundation 28 SA 常驻。
@@ -143,5 +157,5 @@
 - r212–r233：`wlan0` 真机已通（qcacld/qca6390 固件 + WLFW + wpa_supplicant + udhcpc），`wlan_mac.bin` 用本地管理 MAC；r229 真机已关联 `HiWiFi-5G`（5GHz WPA2-PSK）并通过 DHCP/DNS/外网 HTTP；r230/r231 外网 HTTP 文本进入 BROWSER 页并自动打开留证；r232 修正面板 IP/字节数，r233 经 HTTP Date 校时成功。WiFi PSK 仅存 initramfs `/etc/wpa_supplicant.conf`，不入库；引导仍为 `fastboot boot` 免写盘。
 
 ## 下一步
-- 继续扩展真实外网数据的应用页：WEATHER 接外网天气、状态栏显示 WiFi/校时状态、HTTPS 评估。
+- 继续扩展真实外网数据的应用页：多日/逐小时天气预报、HTTPS 评估、更多真实数据页；写盘常驻 `/boot` 与回滚方案待推进。
 - 写盘常驻 `/boot` 与回滚方案；视条件推进 SceneBoard/Launcher 方向或转 6.6 内核线并行。
