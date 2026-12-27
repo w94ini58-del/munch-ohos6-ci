@@ -1,0 +1,183 @@
+/* r274 hilog tee stub.
+ *
+ * Two layers of OH hilog entry points are intercepted and redirected to the
+ * child's stderr (r3_appspawn.log) instead of the missing /dev/unix/socket/hilog:
+ *
+ *  A. C++ static methods on OHOS::HiviewDFX::HiLog (used by libarkruntime.so):
+ *       HiLog::{Info,Warn,Debug,Error,Fatal}(const HiLogLabel&, const char* fmt, ...)
+ *     HiLogLabel ABI (arm64): int32_t logType @0, uint32_t domain @4, const char* tag @8.
+ *     x0=&label, x1=fmt, x2.. varargs.
+ *
+ *  B. inner C++ writers resolved via GOT from libhilog.so wrappers:
+ *       HiLogPrintArgsInner(LogType, LogLevel, uint domain, const char* tag, const char* fmt, va_list)
+ *       HiLogPrintNoDictArgs(HilogMsg&, uint domain, const char* tag, const char* fmt, va_list)
+ *       HiLogPrintDictArgs(HilogMsg&, uint domain, const char* tag, const FmtId*, const char*?, va_list)
+ *     HilogMsg& and FmtId* are opaque: they are passed through but NEVER dereferenced.
+ *     For DictArgs the fmt register is ambiguous after disassembly, so only domain/tag
+ *     are read; the opaque pointers are dropped.
+ *
+ * We do NOT open the hilog socket, do NOT format variadic arguments, and return 0
+ * (success) so the caller proceeds as if logging worked.
+ *
+ * Symbols are bound to their exact Itanium mangled names via inline asm.
+ */
+
+extern int write(int fd, const void *buf, unsigned int len);
+
+struct hlabel { int logType; unsigned int domain; const char *tag; };
+
+static void hex8(unsigned int v, char out[8]) {
+    static const char h[] = "0123456789abcdef";
+    int i;
+    for (i = 7; i >= 0; i--) { out[i] = h[v & 0xf]; v >>= 4; }
+}
+
+static int put_uint(char *buf, int n, int cap, unsigned int v) {
+    char dg[12]; int k = 0;
+    if (v == 0) { dg[k++] = '0'; }
+    while (v) { dg[k++] = '0' + (v % 10); v /= 10; }
+    while (k && n < cap) buf[n++] = dg[--k];
+    return n;
+}
+
+/* bounded raw string copy; returns bytes appended */
+static int copy_str(char *buf, int n, int cap, const char *s) {
+    int i = 0;
+    if (!s) { if (n < cap) buf[n++] = '-'; return n; }
+    for (i = 0; s[i] && n < cap - 1; i++) buf[n++] = s[i];
+    if (i == 0 && n < cap) buf[n++] = '-';
+    return n;
+}
+
+static void emit(const char *level, const struct hlabel *l, const char *fmt) {
+    char buf[256];
+    unsigned int n = 0, i;
+    const char *tag = l ? l->tag : 0;
+    unsigned int dom = l ? l->domain : 0;
+    char hx[8];
+    hex8(dom, hx);
+    const char p0[] = "HLOG:";
+    const char p1[] = " domain=0x";
+    for (i = 0; i < sizeof(p0) - 1 && n < sizeof(buf); i++) buf[n++] = p0[i];
+    for (i = 0; level[i] && n < sizeof(buf); i++) buf[n++] = level[i];
+    for (i = 0; i < sizeof(p1) - 1 && n < sizeof(buf); i++) buf[n++] = p1[i];
+    for (i = 0; i < 8 && n < sizeof(buf); i++) buf[n++] = hx[i];
+    buf[n++] = ' ';
+    buf[n++] = 't'; buf[n++] = '=';
+    n = copy_str(buf, n, sizeof(buf), tag);
+    if (fmt) {
+        buf[n++] = ' '; buf[n++] = 'f'; buf[n++] = '=';
+        n = copy_str(buf, n, sizeof(buf), fmt);
+    }
+    buf[n++] = '\n';
+    write(2, buf, n);
+}
+
+/* ---------- A. C++ HiLog:: methods ---------- */
+
+void tee_info(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog4InfoERKNS0_10HiLogLabelEPKcz");
+void tee_info(const struct hlabel *l, const char *fmt, ...) { emit("I", l, fmt); }
+
+void tee_warn(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog4WarnERKNS0_10HiLogLabelEPKcz");
+void tee_warn(const struct hlabel *l, const char *fmt, ...) { emit("W", l, fmt); }
+
+void tee_debug(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog5DebugERKNS0_10HiLogLabelEPKcz");
+void tee_debug(const struct hlabel *l, const char *fmt, ...) { emit("D", l, fmt); }
+
+void tee_error(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog5ErrorERKNS0_10HiLogLabelEPKcz");
+void tee_error(const struct hlabel *l, const char *fmt, ...) { emit("E", l, fmt); }
+
+void tee_fatal(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog5FatalERKNS0_10HiLogLabelEPKcz");
+void tee_fatal(const struct hlabel *l, const char *fmt, ...) { emit("F", l, fmt); }
+
+/* ---------- B. inner C++ writers ---------- */
+
+static void emit_plain(const char *level, unsigned int domain, const char *tag,
+                       const char *fmt) {
+    struct hlabel l;
+    l.logType = 0; l.domain = domain; l.tag = tag;
+    emit(level, &l, fmt);
+}
+
+/* HiLogPrintArgsInner(LogType, LogLevel, uint domain, const char* tag, const char* fmt, va_list)
+ * all plain scalars/pointers, no opaque struct. */
+int h_args_inner(int type, int level, unsigned int domain, const char *tag,
+                 const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX19HiLogPrintArgsInnerE7LogType8LogLeveljPKcS4_St9__va_list");
+int h_args_inner(int type, int level, unsigned int domain, const char *tag,
+                 const char *fmt, ...) {
+    (void)type; (void)level;
+    emit_plain("AI", domain, tag, fmt);
+    return 0;
+}
+
+/* HiLogPrintNoDictArgs(HilogMsg& opaque, uint domain, const char* tag, const char* fmt, va_list) */
+int h_nodict_args(void *msg, unsigned int domain, const char *tag, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX20HiLogPrintNoDictArgsER8HilogMsgjPKcS4_St9__va_list");
+int h_nodict_args(void *msg, unsigned int domain, const char *tag, const char *fmt, ...) {
+    (void)msg;
+    emit_plain("ND", domain, tag, fmt);
+    return 0;
+}
+
+/* HiLogPrintDictArgs(HilogMsg& opaque, uint domain, const char* tag,
+ *                    const FmtId* opaque, const char* fmt, va_list)
+ * Inner ABI confirmed from libhilog.so DictNew trampoline: x4=fmt (caller x6).
+ * msg and FmtId* are opaque: never dereferenced. */
+int h_dict_args(void *msg, unsigned int domain, const char *tag,
+                void *fmtId, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX18HiLogPrintDictArgsER8HilogMsgjPKcPK5FmtIdS4_St9__va_list");
+int h_dict_args(void *msg, unsigned int domain, const char *tag,
+                void *fmtId, const char *fmt, ...) {
+    (void)msg; (void)fmtId;
+    emit_plain("D", domain, tag, fmt);
+    return 0;
+}
+
+/* ---------- plain-C HiLogPrintDictNew (ABI confirmed by disassembly) ----------
+ * Trampoline 0x4548 maps plain-C -> inner DictArgs. Register layout at entry:
+ *   w0=type, w1=level, w2=domain, x3=tag, w4=fmtIdA, w5=fmtIdB,
+ *   x6=fmt string, x7=args/va_list.
+ * type/level are plain ints; tag/fmt are rodata const char* (NULL-guarded).
+ * w4/w5/x7 are opaque and dropped. We do NOT build HilogMsg, do NOT open the
+ * hilog socket, do NOT expand varargs. */
+static void emit_dn(unsigned int type, unsigned int level, unsigned int domain,
+                    const char *tag, const char *fmt) {
+    char buf[256]; unsigned n = 0, i;
+    char hx[8];
+    hex8(domain, hx);
+    const char p0[] = "HLOG:DN t=";
+    const char p1[] = " lvl=";
+    const char p2[] = " dom=0x";
+    const char p3[] = " tg=";
+    const char p4[] = " f=";
+    for (i = 0; i < sizeof(p0) - 1 && n < sizeof(buf); i++) buf[n++] = p0[i];
+    n = put_uint(buf, n, sizeof(buf), type);
+    for (i = 0; i < sizeof(p1) - 1 && n < sizeof(buf); i++) buf[n++] = p1[i];
+    n = put_uint(buf, n, sizeof(buf), level);
+    for (i = 0; i < sizeof(p2) - 1 && n < sizeof(buf); i++) buf[n++] = p2[i];
+    for (i = 0; i < 8 && n < sizeof(buf); i++) buf[n++] = hx[i];
+    buf[n++] = ' ';
+    for (i = 0; i < sizeof(p3) - 1 && n < sizeof(buf); i++) buf[n++] = p3[i];
+    n = copy_str(buf, n, sizeof(buf), tag);
+    if (fmt) {
+        buf[n++] = ' ';
+        for (i = 0; i < sizeof(p4) - 1 && n < sizeof(buf); i++) buf[n++] = p4[i];
+        n = copy_str(buf, n, sizeof(buf), fmt);
+    }
+    buf[n++] = '\n';
+    write(2, buf, n);
+}
+
+int HiLogPrintDictNew(unsigned int type, unsigned int level, unsigned int domain,
+                      const char *tag, unsigned int w4, unsigned int w5,
+                      const char *fmt, const void *args) {
+    (void)w4; (void)w5; (void)args;
+    emit_dn(type, level, domain, tag, fmt);
+    return 0;
+}

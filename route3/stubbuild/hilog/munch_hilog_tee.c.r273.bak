@@ -1,0 +1,87 @@
+/* r271 hilog tee stub: Ark runtime (libarkruntime.so) logs through the C++ static methods
+ *   OHOS::HiviewDFX::HiLog::{Info,Warn,Debug,Error,Fatal}(const HiLogLabel&, const char*, ...)
+ * which the previous plain-C stub did NOT intercept; those calls reached real libhilog,
+ * tried the missing /dev/unix/socket/hilog and were dropped, so the child's Ark/ability
+ * errors were invisible. This small preload lib re-hooks the five C++ entry points and
+ * writes a minimal stderr marker (level + domain + tag) to the child's r3_appspawn.log,
+ * without trying to open the hilog socket or format the variadic message.
+ *
+ * HiLogLabel ABI (arm64): int32_t logType @0, uint32_t domain @4, const char* tag @8.
+ * Method signature ABI: x0=&label, x1=fmt, x2.. varargs; returns void.
+ * Symbols are bound to their exact Itanium mangled names via inline asm (same trick as
+ * munch_at_stub.c). */
+
+extern int write(int fd, const void *buf, unsigned int len);
+
+struct hlabel { int logType; unsigned int domain; const char *tag; };
+
+static void hex8(unsigned int v, char out[8]) {
+    static const char h[] = "0123456789abcdef";
+    int i;
+    for (i = 7; i >= 0; i--) { out[i] = h[v & 0xf]; v >>= 4; }
+}
+
+static void tee(const char *level, const struct hlabel *l) {
+    char buf[96];
+    unsigned int n = 0, i;
+    const char *tag = l ? l->tag : 0;
+    unsigned int dom = l ? l->domain : 0;
+    char hx[8];
+    hex8(dom, hx);
+    /* prefix: "HLOG:<L> domain=0x" */
+    const char p0[] = "HLOG:";
+    const char p1[] = " domain=0x";
+    for (i = 0; i < sizeof(p0) - 1 && n < sizeof(buf); i++) buf[n++] = p0[i];
+    for (i = 0; level[i]; i++) buf[n++] = level[i];
+    for (i = 0; i < sizeof(p1) - 1 && n < sizeof(buf); i++) buf[n++] = p1[i];
+    for (i = 0; i < 8 && n < sizeof(buf); i++) buf[n++] = hx[i];
+    buf[n++] = ' ';
+    buf[n++] = 't'; buf[n++] = '=';
+    if (tag) {
+        for (i = 0; tag[i] && n < sizeof(buf) - 2; i++) buf[n++] = tag[i];
+    } else {
+        buf[n++] = '-';
+    }
+    buf[n++] = '\n';
+    write(2, buf, n);
+}
+
+void tee_info(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog4InfoERKNS0_10HiLogLabelEPKcz");
+void tee_info(const struct hlabel *l, const char *fmt, ...) { (void)fmt; tee("I", l); }
+
+void tee_warn(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog4WarnERKNS0_10HiLogLabelEPKcz");
+void tee_warn(const struct hlabel *l, const char *fmt, ...) { (void)fmt; tee("W", l); }
+
+void tee_debug(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog5DebugERKNS0_10HiLogLabelEPKcz");
+void tee_debug(const struct hlabel *l, const char *fmt, ...) { (void)fmt; tee("D", l); }
+
+void tee_error(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog5ErrorERKNS0_10HiLogLabelEPKcz");
+void tee_error(const struct hlabel *l, const char *fmt, ...) { (void)fmt; tee("E", l); }
+
+void tee_fatal(const struct hlabel *l, const char *fmt, ...)
+    __asm__("_ZN4OHOS9HiviewDFX5HiLog5FatalERKNS0_10HiLogLabelEPKcz");
+void tee_fatal(const struct hlabel *l, const char *fmt, ...) { (void)fmt; tee("F", l); }
+
+/* Plain-C internal writer HiLogPrintDictNew is the entry used by
+ * libace_engine_pa_ark.z.so / libability_adapter.z.so / libha_ace_engine.z.so.
+ * Its first arg is an internal HilogMsg* whose layout we do not know, so we
+ * must NOT dereference it. Emit a bare sequence counter to fd2 as a reachability
+ * / order signal; return 0 (success) like a no-op stub. */
+static int g_dict_seq = 0;
+int HiLogPrintDictNew(void *a, ...) {
+    char b[32]; unsigned n = 0; int i;
+    const char p[] = "HLOG:C seq=";
+    for (i = 0; i < sizeof(p) - 1 && n < sizeof(b); i++) b[n++] = p[i];
+    int v = g_dict_seq++;
+    char dg[12]; int k = 0;
+    if (v == 0) { dg[k++] = '0'; }
+    while (v) { dg[k++] = '0' + (v % 10); v /= 10; }
+    while (k) { b[n++] = dg[--k]; }
+    b[n++] = '\n';
+    write(2, b, n);
+    return 0;
+}
