@@ -1,0 +1,14 @@
+1.0 {
+  global:
+    dlopen;
+    dlclose;
+    exit;
+    _exit;
+    abort;
+    raise;
+    kill;
+    waitpid;
+    wait4;
+    dlerror;
+  local: *;
+};

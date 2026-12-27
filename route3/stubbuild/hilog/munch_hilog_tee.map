@@ -1,0 +1,13 @@
+1.0 {
+  global:
+    _ZN4OHOS9HiviewDFX5HiLog4InfoERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX5HiLog4WarnERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX5HiLog5DebugERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX5HiLog5ErrorERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX5HiLog5FatalERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX19HiLogPrintArgsInnerE7LogType8LogLeveljPKcS4_St9__va_list;
+    _ZN4OHOS9HiviewDFX20HiLogPrintNoDictArgsER8HilogMsgjPKcS4_St9__va_list;
+    _ZN4OHOS9HiviewDFX18HiLogPrintDictArgsER8HilogMsgjPKcPK5FmtIdS4_St9__va_list;
+    HiLogPrintDictNew;
+  local: *;
+};

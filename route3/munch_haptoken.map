@@ -1,0 +1,6 @@
+"1.0" {
+    global:
+        _ZN4OHOS8Security11AccessToken14AccessTokenKit12InitHapTokenERKNS1_13HapInfoParamsERNS1_15HapPolicyParamsERNS1_15AccessTokenIDExERNS1_18HapInfoCheckResultE;
+    local:
+        *;
+};

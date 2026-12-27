@@ -1,0 +1,10 @@
+1.0 {
+  global:
+    _ZN4OHOS9HiviewDFX5HiLog4InfoERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX5HiLog4WarnERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX5HiLog5DebugERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX5HiLog5ErrorERKNS0_10HiLogLabelEPKcz;
+    _ZN4OHOS9HiviewDFX5HiLog5FatalERKNS0_10HiLogLabelEPKcz;
+    HiLogPrintDictNew;
+  local: *;
+};
