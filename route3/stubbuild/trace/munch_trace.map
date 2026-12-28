@@ -10,5 +10,10 @@
     waitpid;
     wait4;
     dlerror;
+    sigaction;
+    open;
+    openat;
+    connect;
+    socket;
   local: *;
 };
