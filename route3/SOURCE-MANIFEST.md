@@ -1,34 +1,26 @@
-# route3 源码清单（r297）
+# route3 源码清单（r476）
 
-生成时间：2026-12-27
+生成时间：2026-12-31
 
-tag 说明：`repo`=已在 git 仓库；`tarball`=在 r297 快照包内（见 README 下载链接）；`上游参考(不入库)`=不入库。
+说明：`repo`=已直接同步进本仓库；`tarball`=在 `K40S_munch_route3_src_r476.tar.gz` 快照包内（见 `docs/route3/STATUS-r476.md`）。
 
 | 文件 | 字节 | 归属 |
 |---|---:|---|
-| README.md | 4666 | repo |
+| README.md | 5354 | repo |
 | RUNBOOK-r263-contingency.md | 2391 | repo |
 | STATUS-checkpoint-r297.md | 10010 | repo |
-| base_installer.cpp | 498710 | 上游参考(不入库) |
-| checker.cpp | 102665 | 上游参考(不入库) |
-| closure-check.sh | 2145 | repo |
-| doc-route3-README.md | 169901 | tarball |
-| donor-lib64.txt | 71954 | tarball |
-| erofs-lib64-full.txt | 12311 | tarball |
-| erofs-lib64.txt | 4351 | tarball |
-| ext-libs.txt | 24376 | tarball |
+| closure-check.sh | 1845 | repo |
+| configs/kernel-r476.config | 176287 | tarball |
 | fix/munch_getabilist.c | 53 | repo |
 | fix/munch_getabilist_v.c | 110 | repo |
 | fix/munch_rdbxattr.c | 479 | repo |
 | fix/munch_rdbxattr.map | 41 | repo |
 | fix/ver.map | 39 | repo |
-| inspect-sb/module.json | 23314 | tarball |
-| inspect-sl/module.json | 7497 | tarball |
-| mk-route3-img.py | 5991 | repo |
+| mk-route3-img.py | 5294 | repo |
 | munch_drm_present.c | 13104 | repo |
 | munch_drm_present.h | 3388 | repo |
-| munch_game_resolve.c | 367 | repo |
-| munch_game_stub.S | 1706 | repo |
+| munch_game_resolve.c | 2826 | repo |
+| munch_game_stub.S | 2512 | repo |
 | munch_game_stub.map | 180 | repo |
 | munch_gles_stub.c | 616 | repo |
 | munch_haptoken.map | 210 | repo |
@@ -37,26 +29,56 @@ tag 说明：`repo`=已在 git 仓库；`tarball`=在 r297 快照包内（见 RE
 | munch_oh_kms_ui.c | 17418 | repo |
 | munch_rspatch.c | 6108 | repo |
 | munchlib.txt | 919 | repo |
-| oh_touchtest.c | 3158 | repo |
-| route3-init.c | 142805 | tarball |
+| oh_touchtest.c | 3742 | repo |
+| patches/initcfg/access_token.cfg | 1698 | repo |
+| patches/initcfg/accountmgr.cfg | 2977 | repo |
+| patches/initcfg/appspawn.cfg | 2923 | repo |
+| patches/initcfg/audio_server.cfg | 5066 | repo |
+| patches/initcfg/concurrent_task_service.cfg | 807 | repo |
+| patches/initcfg/foundation.cfg | 10846 | repo |
+| patches/initcfg/graphic.cfg | 3047 | repo |
+| patches/initcfg/hdcd.cfg | 5934 | repo |
+| patches/initcfg/hdf_devmgr.cfg | 484 | repo |
+| patches/initcfg/healthsport_services.cfg | 1506 | repo |
+| patches/initcfg/locationsa.cfg | 3365 | repo |
+| patches/initcfg/multimodalinput.cfg | 2082 | repo |
+| patches/initcfg/netmanager_base.cfg | 4218 | repo |
+| patches/initcfg/netsysnative.cfg | 2789 | repo |
+| patches/initcfg/param_watcher.cfg | 431 | repo |
+| patches/initcfg/powermgr.cfg | 4586 | repo |
+| patches/initcfg/privacy.cfg | 1813 | repo |
+| patches/initcfg/samgr_standard.cfg | 2094 | repo |
+| patches/initcfg/softbus_server_musl.cfg | 3723 | repo |
+| patches/initcfg/storage_daemon.cfg | 1866 | repo |
+| patches/initcfg/storage_manager.cfg | 1353 | repo |
+| rd/etc/udhcpc.script | 1134 | repo |
+| rd/etc/wifi-up.sh | 3673 | repo |
+| route3-init.c | 246548 | tarball |
 | rtctest.c | 1406 | repo |
+| stubbuild/crashlog/munch_crashlog.c | 4295 | repo |
 | stubbuild/fallback/munch_at_stub_ext.c | 6101 | repo |
 | stubbuild/fallback/munch_at_stub_ext.map | 1830 | repo |
 | stubbuild/hilog/munch_hilog_tee.c | 8145 | repo |
-| stubbuild/hilog/munch_hilog_tee.c.r273.bak | 3947 | tarball |
-| stubbuild/hilog/munch_hilog_tee.c.r275.bak | 8028 | tarball |
-| stubbuild/hilog/munch_hilog_tee.c.r276.bak | 9537 | tarball |
+| stubbuild/hilog/munch_hilog_tee.c.r273.bak | 3947 | repo |
+| stubbuild/hilog/munch_hilog_tee.c.r275.bak | 8028 | repo |
+| stubbuild/hilog/munch_hilog_tee.c.r276.bak | 9537 | repo |
 | stubbuild/hilog/munch_hilog_tee.map | 592 | repo |
-| stubbuild/hilog/munch_hilog_tee.map.r273.bak | 352 | tarball |
-| stubbuild/hilog/v2/host_test.c | 621 | repo |
+| stubbuild/hilog/munch_hilog_tee.map.r273.bak | 352 | repo |
+| stubbuild/hilog/r305/munch_hilog_r305.c | 13188 | repo |
+| stubbuild/hilog/r305/munch_hilog_r305.map | 628 | repo |
+| stubbuild/hilog/r307/munch_hilog_r307.c | 19204 | repo |
+| stubbuild/hilog/r307/munch_hilog_r307.map | 592 | repo |
+| stubbuild/hilog/r454/munch_hilog_all.c | 21554 | repo |
+| stubbuild/hilog/r454/munch_hilog_all.map | 592 | repo |
 | stubbuild/hilog/v2/munch_hilog_v2.c | 10367 | repo |
 | stubbuild/hilog/v2/munch_hilog_v2.map | 592 | repo |
-| stubbuild/munch_at_stub.c | 8125 | repo |
-| stubbuild/munch_at_stub.c.r284.bak | 7342 | tarball |
-| stubbuild/munch_at_stub.map | 1639 | repo |
+| stubbuild/munch_at_stub.c | 9721 | repo |
+| stubbuild/munch_at_stub.map | 1881 | repo |
 | stubbuild/osaccount/munch_osacct_stub.c | 8004 | repo |
 | stubbuild/osaccount/munch_osacct_stub.map | 1371 | repo |
-| stubbuild/trace/munch_trace.c | 8031 | repo |
-| stubbuild/trace/munch_trace.c.r283.bak | 5907 | tarball |
-| stubbuild/trace/munch_trace.map | 146 | repo |
+| stubbuild/parcel_guard/munch_parcel_guard.c | 3518 | repo |
+| stubbuild/trace/munch_trace.c | 44656 | repo |
+| stubbuild/trace/munch_trace.map | 208 | repo |
+| stubbuild/vdiprobe/vdi_probe.c | 1971 | repo |
+| stubbuild/xattr/munch_xattr_stub.c | 1706 | repo |
 | wifictl.c | 1778 | repo |

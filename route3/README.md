@@ -5,13 +5,16 @@
 
 ## 目录
 - `route3-init.c`、`munch_drm_present.c/.h`：静态 PID1 初始化器与 DRM/KMS 上屏探针（主机侧编译目标 aarch64）。
+- `munch_oh_gpu_ui.c`：OH_Drawing + Turnip-KGSL 合成 UI 与触摸状态机（r476 源码快照已收录）。
 - `munch_*.c/.S/.map`：各 LD_PRELOAD 桩（at/osacct/hi-log/trace/游戏解析/GLES/haptoken/rspatch/触摸/UI 探针）。
 - `mk-route3-img.py`：把内嵌 OH erofs 的 LZMA-alone initramfs 打进 boot.img（仅 Python 标准库）。
 - `closure-check.sh`：递归 NEEDED 闭包遍历，标出部署集缺失库。
-- `stubbuild/`：桩源码与版本脚本（含历史 `.bak`）。
-- `fix/`、`inspect-sb/`、`inspect-sl/`：补丁桩与 HAP 模块配置样本。
-- `erofs-lib64-full.txt` 等：部署在库清单 / donor 库清单。
-- `doc-route3-README.md`：长周期进展与踩坑记录；`STATUS-checkpoint-r297.md`：最新复工节点。
+- `stubbuild/`：桩源码与版本脚本；含 r307 hilog、r454 16MB host-log `munch_hilog_all.c`、
+  r476 `xattr/munch_xattr_stub.c`、crashlog/parcel_guard/vdiprobe 等当前版本。
+- `patches/initcfg/`：r476 当前 init 配置覆盖（`appspawn.cfg` 含 xattr/hilog/at/crashlog `LD_PRELOAD`）；
+  不含 WiFi 凭据（`wpa_supplicant.conf` 永不入库）。
+- `configs/kernel-r476.config`：从真机 `kernel.bin` 提取的 4.19.325 内嵌配置（离线证据）。
+- `STATUS-checkpoint-r297.md`：r297 历史节点；最新状态见 `../docs/route3/STATUS-r476.md`。
 
 ## 复用前提（仓库不内置，需自备）
 下列机型/闭源输入体积大或受许可约束，未入库：
@@ -57,20 +60,16 @@ python3 mk-route3-img.py <out.img> --kernel <kernel.bin> --src <boot-base.img> \
 ```
 改 `rd/` 后必须 fresh 打 LZMA-alone；`--reuse-gz` 才复用旧 cpio.gz。
 
-## 现状（见 STATUS-checkpoint-r297.md）
-宿主 `com.ohos.sceneboard` 子进程能被 appspawn 拉起，但拿不到 samgr/501(AppMgr) 代理，
-未 AttachApplication，11s `LIFECYCLE_TIMEOUT` 被 SIGKILL；foundation 在回收后析构期次生 SIGSEGV。
+## 现状（r476，详见 `../docs/route3/STATUS-r476.md`）
+r476 已把 SettingsData/Hds/Animatronix HSP 注入、app 数据库目录预创建、`user.security` xattr stub、
+16 MiB host 日志上限合入源码并完成镜像离线核查；目标是让 SettingsData 与 SceneBoard 的 RDB 打开
+不再报 `14800017 / StoreConfig is changed.`，让 SceneBoard 越过 ThemeComponent 的
+`com.huawei.hmos.hdscomponent/HdsAestheticComponent` 依赖。真实桌面完整上屏仍待真机验证。
+注意：Windows 无人值守当前的 r476–r483 是另一套小镜像构建，推送云主机 r476 前需先对齐。
 
-## 未随仓库入库的大文件（完整源码快照 tarball）
-当前可用的文件级写入通道只接受内联文本，下列超大/批量文件未逐条进 git，统一收在
-r297 完整源码快照包内（克隆本仓库后从该包取这部分）：
-
-- 快照包：`munch-route3-source-r297.tar.gz`（53 文件，SHA256 `10255cbdb93a4c6537410bc9c1067902b132a59d00813d7c203cf111145e7c07`）
-- 下载：https://aka.doubaocdn.com/s/XoYu5UvU56
-- 包内额外包含：`route3-init.c`（PID1 主程序）、`munch_oh_gpu_ui.c`（GPU/KMS UI 探针）、
-  `doc-route3-README.md`（长周期踩坑记录）、`donor-lib64.txt`、`erofs-lib64-full.txt`、
-  `erofs-lib64.txt`、`ext-libs.txt`、`inspect-sb/module.json`、`inspect-sl/module.json`，
-  以及各桩历史 `.bak` 备份。
-- 另有两个华为上游参考源码 `base_installer.cpp`、`checker.cpp` 仅作读分析用，受上游许可约束不入库。
-
-其余可编译的 PID1/桩源码、map、打包器、闭包脚本、清单与进度文档已在本仓库 `route3/` 下。
+## 历史快照与未入库内容
+r297 完整源码快照 tarball（`munch-route3-source-r297.tar.gz`，SHA256
+`10255cbdb93a4c6537410bc9c1067902b132a59d00813d7c203cf111145e7c07`，CDN
+https://aka.doubaocdn.com/s/XoYu5UvU56 ）保留作历史存档；r476 完整源码快照包：`K40S_munch_route3_src_r476.tar.gz`（97 项，SHA256 `21f409fd3373eff020a01c5e68f5735eca1179dd41f2586690189fb9056dcff7`，CDN https://aka.doubaocdn.com/s/Mjezg6tDYv ），内含 `route3-init.c`、`munch_oh_gpu_ui.c`、`configs/kernel-r476.config`、全部当前桩源码、initcfg、rd/etc 脚本与 configs；完整 snapshot 不含 README.md。
+下列机型/闭源输入仍不入库：`kernel.bin`、原厂 boot 基线、`ohos.erofs`、编译好的 `.z.so`/HAP/HSP、
+交叉工具链、华为上游 `base_installer.cpp`/`checker.cpp`、以及任何 WiFi 凭据。
