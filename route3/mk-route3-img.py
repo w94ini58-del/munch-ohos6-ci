@@ -11,16 +11,9 @@
 import argparse, bz2, gzip, os, struct, sys
 
 PAGE = 4096
-
-# 可移植路径解析：优先环境变量，否则相对本脚本所在目录；
-# 内核/原厂 boot 基线/footer 属机型相关输入，仓库不内置，用环境变量或命令行指定。
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.environ.get("ROUTE3_ROOT", HERE)
-
-
-def _env(env, rel):
-    v = os.environ.get(env)
-    return v if v else os.path.join(ROOT, rel)
+BOOT_SRC = "/home/user/harmony-munch/build/dl/boot-v56.img"
+KERNEL = "/home/user/harmony-munch/build/hybris/kernel.bin"
+FOOTER_SRC = "/home/user/harmony-munch/build/dl/boot-probe-drm8.img"
 
 
 def newc_entry(name, data, mode, ino, is_dir=False):
@@ -74,20 +67,14 @@ def build_ramdisk(rd_dir, init_src, out_gz, level=9):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--kernel", default=_env("ROUTE3_KERNEL", "../hybris/kernel.bin"),
-                    help="移植内核 kernel.bin（env ROUTE3_KERNEL）")
-    ap.add_argument("--src", default=_env("ROUTE3_BOOT_SRC", "../dl/boot-v56.img"),
-                    help="原厂 boot 基线镜像（env ROUTE3_BOOT_SRC）")
-    ap.add_argument("--init", default=_env("ROUTE3_INIT", "route3-init"),
-                    help="编译好的 PID1 init 二进制（env ROUTE3_INIT）")
-    ap.add_argument("--rd", default=_env("ROUTE3_RD", "rd"),
-                    help="OH 根盘 ramdisk 目录（env ROUTE3_RD）")
+    ap.add_argument("--kernel", default=KERNEL)
+    ap.add_argument("--src", default=BOOT_SRC)
+    ap.add_argument("--init", default="/home/user/harmony-munch/build/route3/route3-init")
+    ap.add_argument("--rd", default="/home/user/harmony-munch/build/route3/rd")
     ap.add_argument("--total", type=int, default=201326592)
     ap.add_argument("--cmdline", default=None)
     ap.add_argument("--footer", action="store_true")
-    ap.add_argument("--footer-src", default=_env("ROUTE3_FOOTER", "../dl/boot-probe-drm8.img"),
-                    help="footer 探针镜像（env ROUTE3_FOOTER）")
-    ap.add_argument("--gz", default=_env("ROUTE3_GZ", "rd-route3.cpio.gz"))
+    ap.add_argument("--gz", default="/home/user/harmony-munch/build/route3/rd-route3.cpio.gz")
     a = ap.parse_args()
 
     ks = open(a.kernel, "rb").read()
@@ -118,7 +105,7 @@ def main():
     out[koff:koff + len(ks)] = ks
     out[roff:roff + len(ramdisk)] = ramdisk
     if a.footer:
-        foot = open(a.footer_src, "rb").read()[-64:]
+        foot = open(FOOTER_SRC, "rb").read()[-64:]
         assert foot[:4] == b"AVBf"
         out[total - 64:total] = foot
     open(a.out, "wb").write(out)

@@ -1,0 +1,33 @@
+#!/bin/sh
+# busybox udhcpc 回调：配置地址、默认路由和多个 DNS；过程写入 /tmp/wifi.log。
+LOG=/tmp/wifi.log
+mkdir -p /etc 2>/dev/null
+echo "[udhcpc] $1 interface=${interface:-} ip=${ip:-} mask=${subnet:-} broadcast=${broadcast:-} router=${router:-} dns=${dns:-}" >> "$LOG"
+
+case "$1" in
+    deconfig)
+        ifconfig "$interface" 0.0.0.0 2>/dev/null
+        ;;
+    bound|renew)
+        ifconfig "$interface" "$ip" netmask "${subnet:-255.255.255.0}" broadcast "${broadcast:-+}"
+        if [ -n "$router" ]; then
+            route del default dev "$interface" 2>/dev/null || true
+            for gw in $router; do
+                if route add default gw "$gw" dev "$interface" 2>/dev/null; then
+                    echo "[udhcpc] default via $gw dev $interface" >> "$LOG"
+                    break
+                fi
+            done
+        fi
+        {
+            if [ -n "$dns" ]; then
+                for ns in $dns; do
+                    echo "nameserver $ns"
+                done
+            else
+                echo "nameserver 223.5.5.5"
+            fi
+        } > /etc/resolv.conf
+        ;;
+esac
+exit 0

@@ -4,16 +4,14 @@
 # Resolve a .so: search D then X then M. If found there, readelf NEEDED.
 # Prints MISSING (present in none) and PENDING (found but not resolved yet).
 set -u
-# 可移植：根目录可用环境变量 ROUTE3_ROOT 覆盖；其余路径相对根目录，机型相关输入按需用 env 覆盖。
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${ROUTE3_ROOT:-$HERE/..}"
-D=${ROUTE3_DONOR_LIB:-$ROOT/build/donor-fw-stage/system/lib64}
+ROOT=/home/user/harmony-munch
+D=$ROOT/build/donor-fw-stage/system/lib64
 D_SUBS="$D/chipset-pub-sdk $D/chipset-sdk-sp $D/platformsdk"
-X=${ROUTE3_DONOR_EXT:-$ROOT/build/dl/donor-platformsdk-ext}
-M=${ROUTE3_MUNCHLIB:-$ROOT/build/route3/rd/munchlib}
-ER=${ROUTE3_EROFSLIST:-$HERE/erofs-lib64-full.txt}
-NDK=${ROUTE3_NDK_BIN:-$ROOT/toolchain/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin}
-READELF="${ROUTE3_READELF:-$NDK/llvm-readelf}"
+X=$ROOT/build/dl/donor-platformsdk-ext
+M=$ROOT/build/route3/rd/munchlib
+ER=$ROOT/build/route3/erofs-lib64-full.txt
+NDK=$ROOT/toolchain/ndk/android-ndk-r27c/toolchains/llvm/prebuilt/linux-x86_64/bin
+READELF=$NDK/llvm-readelf
 
 declare -A SEEN
 declare -A MISSING
