@@ -2,11 +2,11 @@
 
 生成时间：2026-12-31
 
-说明：`repo`=已直接同步进本仓库；`tarball`=在 `K40S_munch_route3_src_r476.tar.gz` 快照包内（见 `docs/route3/STATUS-r476.md`）。
+说明：`repo`=已直接同步进本仓库（含 r476 主要更新）；`tarball`=仅在 `K40S_munch_route3_src_r476.tar.gz` 完整快照包内（见 `docs/route3/STATUS-r476.md`）。
 
 | 文件 | 字节 | 归属 |
 |---|---:|---|
-| README.md | 5354 | repo |
+| README.md | 5431 | repo |
 | RUNBOOK-r263-contingency.md | 2391 | repo |
 | STATUS-checkpoint-r297.md | 10010 | repo |
 | closure-check.sh | 1845 | repo |
@@ -30,27 +30,27 @@
 | munch_rspatch.c | 6108 | repo |
 | munchlib.txt | 919 | repo |
 | oh_touchtest.c | 3742 | repo |
-| patches/initcfg/access_token.cfg | 1698 | repo |
-| patches/initcfg/accountmgr.cfg | 2977 | repo |
+| patches/initcfg/access_token.cfg | 1698 | tarball |
+| patches/initcfg/accountmgr.cfg | 2977 | tarball |
 | patches/initcfg/appspawn.cfg | 2923 | repo |
-| patches/initcfg/audio_server.cfg | 5066 | repo |
-| patches/initcfg/concurrent_task_service.cfg | 807 | repo |
-| patches/initcfg/foundation.cfg | 10846 | repo |
-| patches/initcfg/graphic.cfg | 3047 | repo |
-| patches/initcfg/hdcd.cfg | 5934 | repo |
-| patches/initcfg/hdf_devmgr.cfg | 484 | repo |
-| patches/initcfg/healthsport_services.cfg | 1506 | repo |
-| patches/initcfg/locationsa.cfg | 3365 | repo |
-| patches/initcfg/multimodalinput.cfg | 2082 | repo |
-| patches/initcfg/netmanager_base.cfg | 4218 | repo |
-| patches/initcfg/netsysnative.cfg | 2789 | repo |
-| patches/initcfg/param_watcher.cfg | 431 | repo |
-| patches/initcfg/powermgr.cfg | 4586 | repo |
-| patches/initcfg/privacy.cfg | 1813 | repo |
-| patches/initcfg/samgr_standard.cfg | 2094 | repo |
-| patches/initcfg/softbus_server_musl.cfg | 3723 | repo |
-| patches/initcfg/storage_daemon.cfg | 1866 | repo |
-| patches/initcfg/storage_manager.cfg | 1353 | repo |
+| patches/initcfg/audio_server.cfg | 5066 | tarball |
+| patches/initcfg/concurrent_task_service.cfg | 807 | tarball |
+| patches/initcfg/foundation.cfg | 10846 | tarball |
+| patches/initcfg/graphic.cfg | 3047 | tarball |
+| patches/initcfg/hdcd.cfg | 5934 | tarball |
+| patches/initcfg/hdf_devmgr.cfg | 484 | tarball |
+| patches/initcfg/healthsport_services.cfg | 1506 | tarball |
+| patches/initcfg/locationsa.cfg | 3365 | tarball |
+| patches/initcfg/multimodalinput.cfg | 2082 | tarball |
+| patches/initcfg/netmanager_base.cfg | 4218 | tarball |
+| patches/initcfg/netsysnative.cfg | 2789 | tarball |
+| patches/initcfg/param_watcher.cfg | 431 | tarball |
+| patches/initcfg/powermgr.cfg | 4586 | tarball |
+| patches/initcfg/privacy.cfg | 1813 | tarball |
+| patches/initcfg/samgr_standard.cfg | 2094 | tarball |
+| patches/initcfg/softbus_server_musl.cfg | 3723 | tarball |
+| patches/initcfg/storage_daemon.cfg | 1866 | tarball |
+| patches/initcfg/storage_manager.cfg | 1353 | tarball |
 | rd/etc/udhcpc.script | 1134 | repo |
 | rd/etc/wifi-up.sh | 3673 | repo |
 | route3-init.c | 246548 | tarball |
@@ -64,12 +64,13 @@
 | stubbuild/hilog/munch_hilog_tee.c.r276.bak | 9537 | repo |
 | stubbuild/hilog/munch_hilog_tee.map | 592 | repo |
 | stubbuild/hilog/munch_hilog_tee.map.r273.bak | 352 | repo |
-| stubbuild/hilog/r305/munch_hilog_r305.c | 13188 | repo |
-| stubbuild/hilog/r305/munch_hilog_r305.map | 628 | repo |
-| stubbuild/hilog/r307/munch_hilog_r307.c | 19204 | repo |
-| stubbuild/hilog/r307/munch_hilog_r307.map | 592 | repo |
+| stubbuild/hilog/r305/munch_hilog_r305.c | 13188 | tarball |
+| stubbuild/hilog/r305/munch_hilog_r305.map | 628 | tarball |
+| stubbuild/hilog/r307/munch_hilog_r307.c | 19204 | tarball |
+| stubbuild/hilog/r307/munch_hilog_r307.map | 592 | tarball |
 | stubbuild/hilog/r454/munch_hilog_all.c | 21554 | repo |
 | stubbuild/hilog/r454/munch_hilog_all.map | 592 | repo |
+| stubbuild/hilog/v2/host_test.c | 621 | repo |
 | stubbuild/hilog/v2/munch_hilog_v2.c | 10367 | repo |
 | stubbuild/hilog/v2/munch_hilog_v2.map | 592 | repo |
 | stubbuild/munch_at_stub.c | 9721 | repo |
